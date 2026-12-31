@@ -22,6 +22,7 @@ from claude_agent_sdk import (
     ResultMessage, StreamEvent, UserMessage, delete_session, query, rename_session)
 
 import combine
+import side
 import status
 import store
 import terminal
@@ -173,6 +174,7 @@ def delete_for_good(family):
         (combine.COPIES / f"{c['id']}.md").unlink(missing_ok=True)
         shutil.rmtree(DESIGNS / c["id"], ignore_errors=True)
         shutil.rmtree(FILES_IN / c["id"], ignore_errors=True)
+        side.forget(c["id"])
         done.pop(c["id"], None)
         standing.pop(c["id"], None)
         runs.pop(c["id"], None)
@@ -911,6 +913,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     app = web.Application(middlewares=[guard], client_max_size=5_000_000)
     app.add_routes(routes)
+    app.add_routes(side.routes(chats, send_event, CLI))
     for p in FILES:
         app.router.add_get(p, page)
     app.on_startup.append(startup)

@@ -67,3 +67,8 @@ The 3D design tools (`tools/cad.sh`) also need a Python environment with build12
 `data/` (chats, uploads, password, your addresses) is never uploaded, so it is not backed up by this.
 `check_private.py` stops the push if a change contains private text; add your own words to `data/private-words`.
 Log: `journalctl --user -u claude-hub-backup`.
+
+## Side chats
+The Side chat button, or `/btw question` in the message box, asks about a chat without adding to it, even while it is working. `side.py` sends each
+question to a throwaway fork of the chat (never saved, all tools blocked by a hook) with the last 8 side answers. The page's copy of the
+questions and answers is in `data/side/<chat id>.json` (last 40; Clear or "Delete forever" removes it). Up to 3 run at once.
