@@ -94,6 +94,17 @@ export function text() {
 $('thosts').onclick = e => { const h = e.target.dataset.host; if (h) open(h); };
 $('thide').onclick = hide;
 $('tend').onclick = () => { if (ws && confirm(`Close the terminal on ${NAMES[host]}? Anything running in it stops.`)) send({end: true}); };
+// Terminals keep running on every machine they were opened on, also while this panel is hidden.
+$('tendall').onclick = async () => {
+  try {
+    const r = await fetch('/api/terminals'); if (!r.ok) throw 0;
+    const on = (await r.json()).map(h => NAMES[h] || h);
+    if (!on.length) return info('No terminals are open.');
+    if (!confirm(`End ${on.length > 1 ? 'all terminals' : 'the only open terminal'} (${on.join(', ')})? Anything running in ${on.length > 1 ? 'them' : 'it'} stops.`)) return;
+    if (!(await fetch('/api/terminals/end', {method: 'POST', headers: {'X-Hub': '1'}})).ok) throw 0;
+    hide();
+  } catch (e) { info("The terminals couldn't be ended. Refresh the page and try again."); }
+};
 const KEYS = {esc: '\x1b', tab: '\t', up: '\x1b[A', down: '\x1b[B', stop: '\x03', enter: '\r'};
 $('tkeys').onclick = e => {
   let k = KEYS[e.target.dataset.key]; if (!k) return;

@@ -1105,6 +1105,8 @@ async def separate(req):
 
 
 routes.get("/api/terminal/{host}")(terminal.connect)
+routes.get("/api/terminals")(terminal.which)
+routes.post("/api/terminals/end")(terminal.end_all)
 
 
 @routes.get("/api/events")

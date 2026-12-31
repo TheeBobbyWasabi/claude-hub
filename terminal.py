@@ -184,7 +184,16 @@ async def tidy_loop():
                 t.hang_up()
 
 
-async def close_all(app):
+async def close_all(app=None):
     for t in list(open_terms.values()):
         if t.proc:
             t.hang_up()
+
+
+async def which(req):
+    return web.json_response([h for h in HOSTS if h in open_terms])
+
+
+async def end_all(req):
+    await close_all()
+    return web.json_response({})

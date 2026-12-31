@@ -50,7 +50,7 @@ otherwise 4 hours without output. Only signed-in pages from the hub's own addres
 Claude marks the machine with ```` ```sh homelab1 ````, `homelab2` or `pc` (`NOTE` in `hub.py`).
 The panel is on the left from 1000 px wide, at the bottom below that, and fills phones (`body.term` rules in `index.html`).
 Restarting the hub ends open terminals, and `restart-when-idle.sh` waits while one is open.
-
+End all closes every open terminal at once (`/api/terminals` lists them, `/api/terminals/end` ends them).
 
 ## Setting it up on another machine
 Needs Linux with systemd, Python 3.10+ and Claude Code already signed in (`~/.local/bin/claude`).
