@@ -22,6 +22,8 @@ from claude_agent_sdk import (
     ResultMessage, StreamEvent, UserMessage, delete_session, query, rename_session)
 
 import combine
+import costs
+import limits
 import side
 import status
 import store
@@ -399,6 +401,9 @@ class Run:
 
 async def chats():
     recs = await asyncio.to_thread(index.refresh)
+    if costs.ready:
+        await asyncio.to_thread(costs.refresh)
+    spent = costs.by_chat() if costs.ready else None
     busy_elsewhere = store.open_sessions()
     out = {}
     for r in recs:
@@ -428,6 +433,7 @@ async def chats():
             c["updated"] = max(c["updated"], run.started)
         c["elsewhere"] = c["state"] == "idle" and c["id"] in busy_elsewhere
         c["designs"] = len(designs(c["id"]))
+        c["cost"] = costs.total([c["id"], *(p["id"] for p in c["parts"])], spent) if spent is not None else None
         s = standing.get(c["id"])
         c["status"] = None
         if s and s.get("state") and c["state"] == "idle":
@@ -614,6 +620,11 @@ async def list_chats(req):
         c.pop("path")
         c["recent"] = c["recent"][-3:]
     return web.json_response(out)
+
+
+@routes.get("/api/limits")
+async def plan_limits(req):
+    return web.json_response(await limits.view(CLI))
 
 
 @routes.get("/api/chat/{id}")
@@ -896,6 +907,11 @@ async def events(req):
     return resp
 
 
+async def count_costs():
+    await asyncio.to_thread(costs.refresh)
+    send_event("changed")
+
+
 async def startup(app):
     global slots, wake
     slots, wake = asyncio.Semaphore(MAX_PARALLEL), asyncio.Event()
@@ -905,6 +921,7 @@ async def startup(app):
             if time.time() - d.stat().st_mtime > 86400:
                 shutil.rmtree(d, ignore_errors=True)
     app["status"] = asyncio.create_task(status_loop())
+    app["costs"] = asyncio.create_task(count_costs())
     app["designs"] = asyncio.create_task(design_loop())
     app["terminals"] = asyncio.create_task(terminal.tidy_loop())
 

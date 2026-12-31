@@ -123,10 +123,28 @@ function drawList() {
     const words2 = face === 'iswait' && open.length ? `<p class="need">${esc(open[0].text)}${open.length > 1 ? ` <strong>+${open.length - 1} more</strong>` : ''}</p>` : `<p>${esc(face && s.line ? s.line : (c.recent[c.recent.length - 1] || '').slice(0, 160))}</p>`;
     const st = c.needs_you ? '<small class="ask">Needs your answer</small>' : c.state === 'working' ? '<small class="now">Working</small>' :
       c.state === 'waiting' ? '<small class="now">Waiting to start</small>' : `<small>${esc(ago(c.updated))}${c.elsewhere ? ', open in a terminal' : ''}${inside.length ? `, ${inside.length + 1} chats in one` : ''}${c.pc ? ', from your PC' : ''}${c.designs ? ', 3D design' : ''}</small>`;
-    h += `<button class="tile${c.needs_you ? ' asks' : c.state !== 'idle' ? ' busy' : face ? ' ' + face : ''}" data-id="${esc(c.id)}"${picking ? ` aria-pressed="${picked.has(c.id)}"` : ''}><b>${esc(c.title)}</b>${pill}${words2}${st}</button>`;
+    h += `<button class="tile${c.needs_you ? ' asks' : c.state !== 'idle' ? ' busy' : face ? ' ' + face : ''}" data-id="${esc(c.id)}"${picking ? ` aria-pressed="${picked.has(c.id)}"` : ''}><b>${esc(c.title)}</b>${pill}${words2}${st}${c.cost ? `<small class="cost">Tokens: about ${money(c.cost)}</small>` : ''}</button>`;
   }
   if ($('list')._h !== h) $('list').innerHTML = $('list')._h = h || `<p>${binView && !words.length ? 'Nothing here.' : 'No chats match.'}</p>`;
   drawBar();
+}
+// What the chat's tokens would cost at Anthropic's list prices (costs.py).
+function money(d) {
+  if (d < .01) return 'under 1\u00a2';
+  return '$' + d.toLocaleString('en-US', d < 100 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {maximumFractionDigits: 0});
+}
+// Plan limits on the home page (limits.py). Looked up only while the home page is showing.
+async function loadLimits() {
+  if (cur || document.hidden) return;
+  let d; try { d = await api('limits'); } catch (e) { return; }
+  const when = t => { const x = new Date(t), soon = x - Date.now() < 864e5; return x.toLocaleString(undefined, soon ? {hour: 'numeric', minute: '2-digit'} : {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}); };
+  const cash = n => n.toLocaleString(undefined, {style: 'currency', currency: d.extra.currency});
+  const notes = [];
+  if (d.extra) notes.push(`Extra usage is on: ${cash(d.extra.spent)} spent${d.extra.limit === null ? ', no spending limit' : ` of ${cash(d.extra.limit)}`}.`);
+  if (d.age > 600) notes.push(`Checked ${Math.round(d.age / 60)} min ago.`);
+  $('limits').hidden = !d.limits.length;
+  $('limits').innerHTML = d.limits.map(l => { const n = Math.round(l.percent);
+    return `<div${n >= 90 ? ' class="high"' : ''}><p><b>${esc(l.name)}: ${n}% used</b>${l.resets ? `<span>Resets ${esc(when(l.resets))}</span>` : ''}</p><div class="bar"><i style="width:${Math.min(100, Math.max(0, n))}%"></i></div></div>`; }).join('') + (notes.length ? `<small>${esc(notes.join(' '))}</small>` : '');
 }
 async function loadList() { chats = await api('chats'); drawList(); }
 
@@ -242,7 +260,7 @@ function show(id, push = true) {
   if (push) history.pushState(null, '', id ? '#' + id : '#');
   delete $('needs').dataset.all;
   $('log').innerHTML = ''; draw(); draw3(); drawList(); openSide(false);
-  if (id) load(true).catch(e => say(e.message));
+  if (id) load(true).catch(e => say(e.message)); else loadLimits();
 }
 
 // ---- 3D view: shows the files Claude saves for this chat, and follows along as they change
@@ -716,6 +734,6 @@ async function freshen() {
     if (v && v !== buildOf(document) && !$('text').value && $('side').hidden && !shots.length && !pending && $('term').hidden) location.reload();
   } catch (e) { /* the hub is restarting; the next check will do */ }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && source) { soon(); freshen(); } });
-setInterval(() => { if (!document.hidden && source) { loadList().catch(() => {}); freshen(); } }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && source) { soon(); freshen(); loadLimits(); } });
+setInterval(() => { if (!document.hidden && source) { loadList().catch(() => {}); freshen(); loadLimits(); } }, 60000);
 begin();

@@ -76,3 +76,12 @@ questions and answers is in `data/side/<chat id>.json` (last 40; Clear or "Delet
 ## Quick chat
 The Quick chat button on the home page (or `/btw` there) opens the same panel for one-off questions with no chat behind them. It has the
 same access as a normal chat in Auto mode (files, commands, web, memory), but can't ask for approval, so anything needing it is refused. Kept in memory only: gone after a day without questions, on Clear, or when the hub restarts. Model: `HUB_QUICK_MODEL` (default sonnet).
+
+## Token cost on the tiles
+`costs.py` adds up the token counts in each chat file (helper agents and combined chats included, each reply once) at Anthropic's list prices
+(`PRICES`, checked 2026-12-30). It is an estimate of API prices, not a bill: on a subscription nothing is charged per chat. Not counted: side and
+quick chats, status checks, and the summaries made when a long chat is compacted. A model that isn't listed is priced like the newest of its kind.
+
+## Plan limits
+`limits.py` asks Claude Code for the plan's 5-hour and weekly use (the numbers behind `/usage`; costs no tokens), at most every 90 seconds and only
+while a home page is open. Shown under the message box, with extra-usage spending if that is turned on.
