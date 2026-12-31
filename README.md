@@ -81,6 +81,7 @@ same access as a normal chat in Auto mode (files, commands, web, memory), but ca
 `costs.py` adds up the token counts in each chat file (helper agents and combined chats included, each reply once) at Anthropic's list prices
 (`PRICES`, checked 2026-12-30). It is an estimate of API prices, not a bill: on a subscription nothing is charged per chat. Not counted: side and
 quick chats, status checks, and the summaries made when a long chat is compacted. A model that isn't listed is priced like the newest of its kind.
+The home page shows the sum for all chats, today and the last 7 days (`costs.overall`, sent with `/api/limits`). Deleting a chat for good takes its cost out of the sum.
 
 ## Plan limits
 `limits.py` asks Claude Code for the plan's 5-hour and weekly use (the numbers behind `/usage`; costs no tokens), at most every 90 seconds and only

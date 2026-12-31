@@ -832,7 +832,10 @@ async def list_chats(req):
 
 @routes.get("/api/limits")
 async def plan_limits(req):
-    return web.json_response(await limits.view(CLI))
+    plan = await limits.view(CLI)
+    if costs.ready:
+        await asyncio.to_thread(costs.refresh)
+    return web.json_response(dict(plan, tokens=await asyncio.to_thread(costs.overall)))
 
 
 @routes.get("/api/chat/{id}")

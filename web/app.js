@@ -130,6 +130,7 @@ function drawList() {
 }
 // What the chat's tokens would cost at Anthropic's list prices (costs.py).
 function money(d) {
+  if (!d) return '$0';
   if (d < .01) return 'under 1\u00a2';
   return '$' + d.toLocaleString('en-US', d < 100 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {maximumFractionDigits: 0});
 }
@@ -142,9 +143,10 @@ async function loadLimits() {
   const notes = [];
   if (d.extra) notes.push(`Extra usage is on: ${cash(d.extra.spent)} spent${d.extra.limit === null ? ', no spending limit' : ` of ${cash(d.extra.limit)}`}.`);
   if (d.age > 600) notes.push(`Checked ${Math.round(d.age / 60)} min ago.`);
-  $('limits').hidden = !d.limits.length;
+  const t = d.tokens, sums = t ? `<div class="sums"><p><b>Tokens, all chats: about ${money(t.total)}</b><span>Today ${money(t.today)}, last 7 days ${money(t.week)}</span></p></div>` : '';
+  $('limits').hidden = !d.limits.length && !sums;
   $('limits').innerHTML = d.limits.map(l => { const n = Math.round(l.percent);
-    return `<div${n >= 90 ? ' class="high"' : ''}><p><b>${esc(l.name)}: ${n}% used</b>${l.resets ? `<span>Resets ${esc(when(l.resets))}</span>` : ''}</p><div class="bar"><i style="width:${Math.min(100, Math.max(0, n))}%"></i></div></div>`; }).join('') + (notes.length ? `<small>${esc(notes.join(' '))}</small>` : '');
+    return `<div${n >= 90 ? ' class="high"' : ''}><p><b>${esc(l.name)}: ${n}% used</b>${l.resets ? `<span>Resets ${esc(when(l.resets))}</span>` : ''}</p><div class="bar"><i style="width:${Math.min(100, Math.max(0, n))}%"></i></div></div>`; }).join('') + sums + (notes.length ? `<small>${esc(notes.join(' '))}</small>` : '');
 }
 async function loadList() { chats = await api('chats'); drawList(); }
 

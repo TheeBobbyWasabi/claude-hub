@@ -2,6 +2,7 @@
 
 Left out, because the chat files don't have them: side chats, the status checks, and the summary made when a long chat is compacted.
 """
+import datetime as dt
 import json
 import re
 import threading
@@ -35,7 +36,7 @@ SEARCH = .01  # each web search
 NEWEST = {"fable": "claude-fable-5-2", "opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 
 lock = threading.Lock()
-files = {}  # path: {pos, cost: {reply id: dollars}}
+files = {}  # path: {pos, cost: {reply id: dollars}, at: {reply id: when}}
 ready = False
 
 
@@ -74,7 +75,9 @@ def read(path, f):
             m = d.get("message")
             if d.get("type") == "assistant" and isinstance(m, dict) and isinstance(m.get("usage"), dict):
                 # One reply is stored as several lines that all repeat its token counts.
-                f["cost"][m.get("id") or d.get("uuid")] = cost(m.get("model"), m["usage"])
+                rid = m.get("id") or d.get("uuid")
+                f["cost"][rid] = cost(m.get("model"), m["usage"])
+                f["at"].setdefault(rid, d.get("timestamp") or "")
 
 
 def refresh():
@@ -89,7 +92,7 @@ def refresh():
                     seen.add(path)
                     f = files.get(path)
                     if not f or size < f["pos"]:
-                        f = files[path] = dict(pos=0, cost={})
+                        f = files[path] = dict(pos=0, cost={}, at={})
                     if size > f["pos"]:
                         read(path, f)
                 except OSError:
@@ -107,6 +110,22 @@ def by_chat():
             sid = path.stem if path.parent.parent == store.PROJECTS else path.relative_to(store.PROJECTS).parts[1]
             out.setdefault(sid, {}).update(f["cost"])
     return out
+
+
+def overall():
+    """Dollars for every chat together: in total, today and in the last 7 days (today included), by this machine's clock."""
+    if not ready:
+        return None
+    every, when = {}, {}
+    with lock:
+        for f in files.values():
+            every.update(f["cost"])
+            when.update(f["at"])
+    midnight = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = lambda days: (midnight - dt.timedelta(days=days)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    today, week = since(0), since(6)
+    return dict(total=round(sum(every.values()), 2), today=round(sum(c for r, c in every.items() if when[r] >= today), 2),
+                week=round(sum(c for r, c in every.items() if when[r] >= week), 2))
 
 
 def total(family, replies):
