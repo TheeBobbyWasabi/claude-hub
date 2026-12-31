@@ -16,4 +16,4 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   sleep 1
   [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8100/api/chats)" = 401 ] && { echo "restarted fine"; exit 0; }
 done
-echo "did not start; restoring"; cp "$1/hub.py" "$1/combine.py" "$HOME/claude-hub/"; systemctl --user restart claude-hub; exit 1
+echo "did not start; restoring"; cp "$1"/*.py "$HOME/claude-hub/"; systemctl --user restart claude-hub; exit 1

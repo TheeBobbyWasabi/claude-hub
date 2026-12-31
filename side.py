@@ -4,8 +4,9 @@ Each question goes to a throwaway copy of the chat, so Claude knows everything s
 working. The copy is never saved, can't use tools, and the chat never sees it. data/side/<chat id>.json keeps the
 questions and answers for the page only.
 
-The quick chat on the home page works the same way without a chat behind it. It can search the web, and is only kept in
-memory: gone after a day without questions, or when the hub restarts.
+The quick chat on the home page has no chat behind it, but has the same access as a normal chat in Auto mode: files,
+commands, the web and Claude's notes. The panel can't ask for approval, so anything that needs it is refused. It is only
+kept in memory: gone after a day without questions, or when the hub restarts.
 """
 import asyncio
 import json
@@ -16,7 +17,8 @@ import uuid
 from pathlib import Path
 
 from aiohttp import web
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage, StreamEvent
+from claude_agent_sdk import (
+    ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, PermissionResultDeny, ResultMessage, StreamEvent)
 
 import store
 
@@ -35,11 +37,18 @@ The question:
 QUICK = "quick"  # stands in for a chat id
 QUICK_MODEL = os.environ.get("HUB_QUICK_MODEL", "sonnet")
 QUICK_KEPT = 24 * 3600
-QUICK_PROMPT = """You answer quick one-off questions in a small panel on the user's own web page, often read on a phone. \
-Be brief and direct: lead with the answer, and use plain words. Search the web when the answer may have changed or you are \
-not sure, and say where it came from. You can't see the user's files, computers or other chats, and can't run or change \
-anything. If a question needs that, say so in one sentence and suggest starting a real chat for it. Never put personal \
-details from the question into a web search."""
+QUICK_TIME = 900  # seconds; it may have to look around first
+QUICK_PROMPT = f"""You are in Quick chat, a small panel on the user's own web page, often read on a phone. Be brief and \
+direct: lead with the answer, and use plain words. You have the same access as in a normal chat: this computer, whatever \
+can be reached from it, your saved notes (memory) and the web. Check your notes first; they often have the answer. The \
+user's other chats are the .jsonl files under {Path.home()}/.claude/projects (large: search them, don't read them whole), \
+and {FOLDER.parent}/index.json and combined.json hold their titles.
+
+Answer questions by looking, not by changing things. Change something only when the user asks for it, and then say exactly \
+what you did. This panel can't show approval prompts or questions with buttons: if something is refused or needs a \
+decision, say what and suggest pressing "Continue as a chat". Suggest that too for work of more than a few minutes. Your \
+process ends with your reply, so nothing in the background outlives it. Only your last message is kept, so put the whole \
+answer there. Search the web when the answer may have changed, and never put personal details into a search."""
 quick = dict(items=[], at=0.0)
 log = logging.getLogger("hub")
 busy = {}  # chat id: Side
@@ -79,6 +88,11 @@ async def no_tools(data, tool_use_id, ctx):
                                    "permissionDecisionReason": "Tools are off in a side question. Answer from what you know."}}
 
 
+async def no_approval(tool, tool_input, ctx):
+    return PermissionResultDeny(message="This needs the user's approval, which Quick chat can't ask for. Don't try another "
+                                "way: tell the user what was blocked and suggest \"Continue as a chat\".")
+
+
 class Side:
     def __init__(self, sid, cwd, text, cli, tell):
         self.sid, self.cwd, self.text, self.cli, self.tell = sid, cwd, text, cli, tell
@@ -88,15 +102,17 @@ class Side:
         old = [i for i in load(self.sid) if i.get("a")][-TOLD:]
         before = "\nEarlier questions and your answers:\n" + "\n\n".join(
             f"Q: {i['q']}\nA: {i['a']}" for i in old) + "\n" if old else ""
-        both = dict(cli_path=self.cli, cwd=self.cwd, permission_mode="default", include_partial_messages=True,
+        both = dict(cli_path=self.cli, cwd=self.cwd, include_partial_messages=True,
                     max_buffer_size=50_000_000, extra_args={"no-session-persistence": None})
         if self.sid == QUICK:
-            opts = dict(model=QUICK_MODEL, system_prompt=QUICK_PROMPT, setting_sources=[], strict_mcp_config=True,
-                        tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], max_turns=12)
+            opts = dict(model=QUICK_MODEL, permission_mode="auto", can_use_tool=no_approval, max_turns=80,
+                        setting_sources=["user", "project", "local"],
+                        system_prompt={"type": "preset", "preset": "claude_code", "append": QUICK_PROMPT},
+                        disallowed_tools=["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup"])
             prompt = f"{before}\n{self.text}".strip()
         else:
             # Same tools and settings as the chat itself, so what Claude has already read of it is reused; the hook blocks their use.
-            opts = dict(resume=self.sid, fork_session=True, session_id=str(uuid.uuid4()), max_turns=4,
+            opts = dict(permission_mode="default", resume=self.sid, fork_session=True, session_id=str(uuid.uuid4()), max_turns=4,
                         setting_sources=["user", "project", "local"], system_prompt={"type": "preset", "preset": "claude_code"},
                         hooks={"PreToolUse": [HookMatcher(hooks=[no_tools])]})
             prompt = ASK.format(before=before, text=self.text)
@@ -129,7 +145,7 @@ class Side:
     async def work(self):
         text = error = ""
         try:
-            text, error = await asyncio.wait_for(self.answer(), 300)
+            text, error = await asyncio.wait_for(self.answer(), QUICK_TIME if self.sid == QUICK else 300)
         except asyncio.TimeoutError:
             error = "This took too long. Try again."
         except Exception as e:
@@ -163,8 +179,8 @@ def routes(chats, tell, cli):
         sid, text = d.get("chat"), str(d.get("text") or "").strip()
         if not text or len(text) > MAX_TEXT:
             return no("Nothing to ask" if not text else "That question is too long.")
-        # The quick chat runs in the data folder, not among the user's own files.
-        c = dict(into=None, removed=None, path=True, cwd=str(FOLDER.parent)) if sid == QUICK else (await chats()).get(sid)
+        # The quick chat runs in the home folder, where the user's notes and settings apply.
+        c = dict(into=None, removed=None, path=True, cwd=str(Path.home())) if sid == QUICK else (await chats()).get(sid)
         if not c:
             return no("No such chat", 404)
         if c["into"] or c["removed"]:

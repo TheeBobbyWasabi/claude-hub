@@ -74,5 +74,5 @@ question to a throwaway fork of the chat (never saved, all tools blocked by a ho
 questions and answers is in `data/side/<chat id>.json` (last 40; Clear or "Delete forever" removes it). Up to 3 run at once.
 
 ## Quick chat
-The Quick chat button on the home page (or `/btw` there) opens the same panel for one-off questions with no chat behind them. It can search the web
-and nothing else. Kept in memory only: gone after a day without questions, on Clear, or when the hub restarts. Model: `HUB_QUICK_MODEL` (default sonnet).
+The Quick chat button on the home page (or `/btw` there) opens the same panel for one-off questions with no chat behind them. It has the
+same access as a normal chat in Auto mode (files, commands, web, memory), but can't ask for approval, so anything needing it is refused. Kept in memory only: gone after a day without questions, on Clear, or when the hub restarts. Model: `HUB_QUICK_MODEL` (default sonnet).
