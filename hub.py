@@ -20,7 +20,7 @@ from pathlib import Path
 from aiohttp import web
 from claude_agent_sdk import (
     AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, PermissionResultAllow, PermissionResultDeny,
-    ResultMessage, StreamEvent, UserMessage, delete_session, query, rename_session)
+    ResultMessage, StreamEvent, SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage, delete_session, query, rename_session)
 
 import combine
 import costs
@@ -43,15 +43,13 @@ MODES = {"auto": "auto", "ask": "default"}
 NOTE = ("The user is talking to you through Claude Hub, a web page often opened on a phone. "
         "Your process ends when your reply ends, so background shell commands do not outlive it: "
         "wait for them, or use a service for anything that must keep running. "
+        "The exception is a command the user moved to the background: it runs on, and you are told when it ends. "
         "If you need something from the user, or something they asked for is still open, say that in the first lines "
         "of your final reply, before the details, so it does not get buried.\n\n"
         "When the user has to run a command themselves, put it in its own fenced code block that opens with ```sh homelab1, "
         "```sh homelab2 or ```sh pc, for the machine it belongs on. The page then shows a Run button that opens a terminal "
         f"on that machine, already signed in as {terminal.ME.pw_name}, with the command typed in; they press Enter. So leave out ssh, prompts "
         "and placeholders, and use one block per step. sudo works there and asks for their password.")
-
-CUT_NOTE = ("\n\nThe user pressed Send now, so this message cut off what you were doing. Deal with it first. Then carry on with "
-            "the interrupted work, checking what was left half done, unless the message changes or cancels it.")
 
 DESIGNS = DATA / "designs"  # one folder per chat with the 3D files shown beside it
 DESIGN_NAME = re.compile(r"^\w[\w .()+-]{0,100}\.(stl|3mf|step|stp)$", re.I)
@@ -78,6 +76,7 @@ log = logging.getLogger("hub")
 index = store.Index()
 runs = {}
 listeners = set()
+side_tasks = set()
 slots = None
 standing = status.load()  # what each chat is waiting on
 check_now = set()  # chats that just finished a reply
@@ -253,24 +252,50 @@ async def split_design(f):
     return "split into these parts for the 3D view: " + ", ".join(out.decode().split("\n")[:-1])
 
 
-async def with_images(text, names):
-    """One message made of images plus text, in the form the Agent SDK takes."""
+def spawn(work):
+    """Runs something on the side; a failure is logged."""
+    async def go():
+        try:
+            await work
+        except Exception:
+            log.exception("side task failed")
+    t = asyncio.create_task(go())
+    side_tasks.add(t)
+    t.add_done_callback(side_tasks.discard)
+
+
+def message(text, images=(), mid=None):
+    """One message in the form Claude Code takes, with any images ahead of the text."""
     content = [{"type": "image", "source": {
         "type": "base64", "media_type": TYPES[n.rsplit(".")[-1]],
-        "data": base64.b64encode((UPLOADS / n).read_bytes()).decode()}} for n in names]
+        "data": base64.b64encode((UPLOADS / n).read_bytes()).decode()}} for n in images]
     if text:
         content.append({"type": "text", "text": text})
-    yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+    return {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None,
+            **({"uuid": mid} if mid else {})}
+
+
+async def with_images(text, names):
+    yield message(text, names)
 
 
 class Run:
-    """The work going on in one chat: the current message plus anything queued behind it."""
+    """The work going on in one chat, and the messages Claude has not read yet.
+
+    As in Claude Code's terminal, a message sent while Claude works goes to the same running Claude, which reads it at
+    its next step. `queue` holds messages not handed over yet, `sent` those handed over but not read.
+    """
 
     def __init__(self, sid, cwd):
         self.sid, self.cwd = sid, cwd
         self.queue = collections.deque()
-        self.client = None
-        self.live, self.prompt, self.started, self.images = "", "", "", []
+        self.sent, self.reading = {}, {}  # by message id; reading: read, but the reply that covers them has not ended
+        self.client, self.reader = None, None
+        self.taking = False  # the running Claude can be given more messages
+        self.between = False  # the reply ended, but a command it left in the background has not
+        self.tools, self.moved = set(), set()  # tool calls under way; commands Send now moved to the background
+        self.handing = asyncio.Lock()
+        self.live, self.prompt, self.started, self.images, self.mode = "", "", "", [], ""
         self.asks, self.error, self.stopping = {}, "", False
         self.cut = False  # the current reply is being cut off for a message sent with Send now
         self.go = asyncio.Event()  # start without waiting for other chats
@@ -282,7 +307,12 @@ class Run:
         if self.state == "idle":
             self.state = "waiting"
             self.task = asyncio.create_task(self.work())
+        elif self.taking:
+            spawn(self.hand_over())
         send_event("changed", self.sid)
+
+    def unread(self):
+        return [*self.sent.values(), *self.queue]
 
     async def work(self):
         try:
@@ -291,8 +321,7 @@ class Run:
                 self.prompt, self.started, self.live, self.error = job["text"], now(), "", ""
                 self.images = job["images"]
                 self.stopping, self.cut, self.state = False, False, "waiting"
-                if not job.get("cut"):
-                    self.go.clear()
+                self.go.clear()
                 send_event("changed", self.sid)
                 async with self.turn():
                     if self.stopping:
@@ -324,49 +353,126 @@ class Run:
             if not slot.cancel():  # it was granted, so give it back
                 slots.release()
 
-    async def now(self, n, text):
-        """Sends queued message n right away, cutting off the current reply. Without n: stop waiting for other chats."""
-        if n is None or self.state == "waiting":
+    async def extras(self, job):
+        """What Claude is told about a message's attachments."""
+        out = ""
+        if job["images"]:
+            out += "\n\nThe images attached to this message are also saved as files, in order: " + ", ".join(
+                str(UPLOADS / n) for n in job["images"])
+        for f in job.get("files") or ():
+            how = await split_design(f) if f.suffix.lower() in (".step", ".stp", ".3mf") else ""
+            out += f"\n\nThe user attached this file: {f}" + (f" ({how})" if how else "")
+        return out
+
+    async def hand_over(self):
+        """Gives the running Claude every message still in the queue, in order."""
+        async with self.handing:
+            while self.taking and self.queue:
+                job = self.queue[0]
+                if "extra" not in job:
+                    job["extra"] = await self.extras(job)
+                    continue  # the reply may have ended meanwhile
+                if job["mode"] != self.mode:
+                    await self.client.set_permission_mode(MODES[job["mode"]])
+                    self.mode = job["mode"]
+                    continue
+                self.queue.popleft()
+                await self.give(job)
+                send_event("changed", self.sid)
+
+    async def give(self, job):
+        mid = str(uuid.uuid4())
+        self.sent[mid] = job
+
+        async def only():
+            yield message(job["text"], job["images"], mid)
+        await self.client.query(only())
+
+    def read(self, prompt):
+        """Claude is reading something: finds which messages it is, and returns what goes with them.
+
+        After a reply is cut off, Claude Code joins the waiting messages into one.
+        """
+        prompt = str(prompt or "").strip()
+        mids = [m for m, j in self.sent.items() if j["text"].strip() == prompt][:1]
+        if not mids:
+            rest = prompt
+            for m, j in self.sent.items():
+                t = j["text"].strip()
+                if rest.startswith(t) and (t or mids):
+                    mids.append(m)
+                    rest = rest[len(t):].lstrip()
+        if not mids and not store.NOT_TYPED.match(prompt):
+            mids = list(self.sent)[:1]
+        ids = list(self.sent)
+        for at in sorted(ids.index(m) for m in mids):  # pictures without text leave no trace in the prompt
+            for way in (-1, 1):
+                n = at + way
+                while 0 <= n < len(ids) and not self.sent[ids[n]]["text"].strip() and ids[n] not in mids:
+                    mids.append(ids[n])
+                    n += way
+        mids.sort(key=ids.index)
+        for m in mids:
+            self.reading[m] = self.sent.pop(m)
+        if mids:
+            send_event("changed", self.sid)
+        return "".join(self.reading[m]["extra"] for m in mids)
+
+    def ended(self, m):
+        """A reply ended: works out which messages it covered. One that Claude Code took back runs next."""
+        done = m.user_message_uuids
+        for mid in done or ():
+            self.sent.pop(mid, None)
+            self.reading.pop(mid, None)
+        if done is not None and (self.cut or not m.is_error):
+            self.sent = {**self.reading, **self.sent}
+        self.reading = {}
+
+    async def now(self):
+        """Send now: Claude reads every waiting message right away.
+
+        A running command carries on in the background. If Claude is only writing, the reply is cut off instead.
+        On a chat that waits for other chats, it starts without waiting.
+        """
+        if self.state == "waiting":
             self.go.set()
-            return self.state == "waiting"
-        if self.state != "working" or self.cut or not 0 <= n < len(self.queue) or not str(text).startswith(self.queue[n]["text"]):
+            return True
+        for _ in range(100):  # the reply may only just be starting
+            if self.taking or self.state != "working":
+                break
+            await asyncio.sleep(.1)
+        await self.hand_over()
+        if not self.taking or not self.sent:
             return False
-        job = self.queue[n]
-        del self.queue[n]
-        job["cut"] = self.cut = True
-        self.queue.appendleft(job)
-        self.go.set()  # it takes over this chat's place, so it need not line up again
-        send_event("changed", self.sid)
+        mine, moving = set(self.sent), bool(self.asks)
         for a in list(self.asks.values()):
             if not a["future"].done():
                 a["future"].set_result(dict(allow=False, note="The user sent a new message instead of answering."))
-        for _ in range(100):  # the reply may only just be starting
-            if self.client or self.state != "working":
+        for _ in range(40):  # a command that has only just started cannot be moved yet
+            if not self.taking or self.between or not mine & set(self.sent):
                 break
-            await asyncio.sleep(.1)
-        if self.client and self.cut:
-            await self.client.interrupt()
+            if not self.tools:
+                if not self.cut and not moving:  # otherwise the step just ended, and the messages are read next
+                    self.cut = True
+                    await self.client.interrupt()
+                break
+            moving = True
+            await self.client._query._send_control_request({"subtype": "background_tasks"})
+            await asyncio.sleep(.5)
         return True
 
     async def one(self, job):
         # A resumed chat keeps its original system prompt, so extra context goes in with the message.
         given = combine.untold(job.get("fork_of") or self.sid)  # chats combined mid-reply wait for the next message
-        extra = NOTE + DESIGN_NOTE.format(folder=DESIGNS / self.sid, cad=CAD) + combine.background(
-            job.get("fork_of") or self.sid)
-        if (job.get("fork_of") or self.sid) in combine.from_pc():
-            extra += combine.PC_NOTE
-
-        if job.get("cut"):
-            extra += CUT_NOTE
-        if job["images"]:
-            extra += "\n\nThe images attached to this message are also saved as files, in order: " + ", ".join(
-                str(UPLOADS / n) for n in job["images"])
-
-        for f in job.get("files") or ():
-            how = await split_design(f) if f.suffix.lower() in (".step", ".stp", ".3mf") else ""
-            extra += f"\n\nThe user attached this file: {f}" + (f" ({how})" if how else "")
+        job["extra"] = NOTE + DESIGN_NOTE.format(folder=DESIGNS / self.sid, cad=CAD) + combine.background(
+            job.get("fork_of") or self.sid) + (
+            combine.PC_NOTE if (job.get("fork_of") or self.sid) in combine.from_pc() else "") + await self.extras(job)
+        self.mode = job["mode"]
 
         async def add_context(data, tool_use_id, ctx):
+            extra = self.read(data.get("prompt"))
+            if not extra:
+                return {}
             return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": extra}}
         opts = dict(
             cli_path=CLI, cwd=self.cwd, permission_mode=MODES[job["mode"]],
@@ -387,21 +493,24 @@ class Run:
             self.client = client
             if self.stopping:
                 return
-            await client.query(with_images(job["text"], job["images"]) if job["images"] else job["text"])
-            async for m in client.receive_response():
-                if isinstance(m, StreamEvent) and not m.parent_tool_use_id:
-                    e = m.event
-                    if e.get("type") == "message_start":
-                        self.live = ""
-                    elif e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
-                        self.live += e["delta"]["text"]
-                        send_event("live", self.sid, text=self.live)
-                elif isinstance(m, (AssistantMessage, UserMessage)):
-                    send_event("changed", self.sid)
-                elif isinstance(m, ResultMessage) and m.is_error and not (self.stopping or self.cut):
-                    self.error = (m.result or "; ".join(m.errors or []) or m.subtype)[:600]
+            await self.give(job)
+            self.taking = True
+            spawn(self.hand_over())
+            self.reader = asyncio.ensure_future(self.follow(client))
+            await asyncio.wait({self.reader})
+            if not self.reader.cancelled():
+                self.reader.result()
         finally:
+            self.taking = self.between = self.cut = False
             self.client = None
+            if self.reader:
+                self.reader.cancel()
+            # Whatever Claude never got to goes first in the next reply.
+            left = [j for j in self.sent.values() if j is not job]
+            if not self.stopping:
+                self.queue.extendleft(reversed(left))
+            for d in (self.sent, self.reading, self.tools, self.moved):
+                d.clear()
             for a in self.asks.values():
                 if not a["future"].done():
                     a["future"].cancel()
@@ -414,6 +523,53 @@ class Run:
                 await asyncio.to_thread(rename_session, self.sid, job["title"], self.cwd)
             except Exception as e:
                 log.warning("could not title %s: %s", self.sid, e)
+
+    async def follow(self, client):
+        """Reads the reply until every message is answered and no command moved to the background is left."""
+        silent = 0
+        while True:
+            heard = False
+            async for m in client.receive_response():
+                heard = True
+                self.heard(m)
+                if self.stopping and isinstance(m, ResultMessage):
+                    return
+            silent = 0 if heard else silent + 1
+            if self.stopping or silent > 3 or not (self.sent or self.reading or self.moved):
+                self.taking = False  # nothing is awaited since the check, so no message can slip in between
+                return
+            self.between = not (self.sent or self.reading)
+            send_event("changed", self.sid)
+
+    def heard(self, m):
+        if isinstance(m, StreamEvent):
+            if m.parent_tool_use_id:
+                return
+            e = m.event
+            if e.get("type") == "message_start":
+                self.live, self.between = "", False
+            elif e.get("type") == "content_block_delta" and e["delta"].get("type") == "text_delta":
+                self.live += e["delta"]["text"]
+                send_event("live", self.sid, text=self.live)
+        elif isinstance(m, (AssistantMessage, UserMessage)):
+            if not m.parent_tool_use_id and isinstance(m.content, list):
+                self.tools |= {b.id for b in m.content if isinstance(b, ToolUseBlock)}
+                self.tools -= {b.tool_use_id for b in m.content if isinstance(b, ToolResultBlock)}
+            send_event("changed", self.sid)
+        elif isinstance(m, ResultMessage):
+            if m.is_error and not (self.stopping or self.cut):
+                self.error = (m.result or "; ".join(m.errors or []) or m.subtype)[:600]
+            elif not m.is_error:
+                self.error = ""
+            self.ended(m)
+            self.cut = False
+            self.tools.clear()
+        elif isinstance(m, SystemMessage):
+            d = m.data
+            if m.subtype == "task_updated" and (d.get("patch") or {}).get("is_backgrounded"):
+                self.moved.add(d.get("task_id"))
+            elif m.subtype == "background_tasks_changed":
+                self.moved &= {t.get("task_id") for t in d.get("tasks") or ()}
 
     async def ask(self, tool, tool_input, ctx):
         aid = secrets.token_hex(8)
@@ -436,13 +592,17 @@ class Run:
         return PermissionResultAllow(updated_input=tool_input)
 
     async def stop(self):
-        self.stopping = True
+        self.stopping, self.taking = True, False
         self.queue.clear()
         self.go.set()
         for a in list(self.asks.values()):
             if not a["future"].done():
                 a["future"].set_result(dict(allow=False, note="The user pressed Stop."))
-        if self.client:
+        if self.between and self.reader:
+            self.reader.cancel()  # only a background command is left; it ends with Claude
+        elif self.client:
+            for mid in list(self.sent):
+                await self.client._query._send_control_request({"subtype": "cancel_async_message", "message_uuid": mid})
             await self.client.interrupt()
 
 
@@ -695,8 +855,8 @@ async def get_chat(req):
     run = runs.get(sid)
     if run and before is None:
         out.update(asks=[a["view"] for a in run.asks.values()], queued=[
-            (j["text"] + (f"\n({len(j['images'])} attached)" if j["images"] else "")).strip() for j in run.queue],
-                   error=run.error)
+            (j["text"] + (f"\n({len(j['images'])} attached)" if j["images"] else "")).strip() for j in run.unread()],
+                   error=run.error, background=len(run.moved) if run.between else 0)
         # Show what has not reached the chat file yet.
         if (run.prompt or run.images) and not any(i["kind"] == "you" and i["ts"][:19] >= run.started[:19] for i in items):
             items.append(dict(id="pending", kind="you", text=run.prompt, ts=run.started,
@@ -838,6 +998,8 @@ async def send(req):
         return web.json_response(dict(chat=new))
     run = runs.setdefault(sid, Run(sid, c["cwd"]))
     add(run)
+    if d.get("now") is True:
+        await run.now()
     return web.json_response(dict(chat=sid))
 
 
@@ -856,8 +1018,8 @@ async def answer(req):
 @routes.post("/api/now")
 async def send_now(req):
     d = await req.json()
-    run, n = runs.get(d["chat"]), d.get("n")
-    if not run or not (n is None or type(n) is int) or not await run.now(n, d.get("text")):
+    run = runs.get(d["chat"])
+    if not run or not await run.now():
         return bad("That message is already on its way.", 409)
     return web.json_response({})
 

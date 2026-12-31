@@ -8,7 +8,7 @@ from pathlib import Path
 CLAUDE = Path.home() / ".claude"
 PROJECTS = CLAUDE / "projects"
 CACHE = Path(__file__).parent / "data" / "index.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 # Lines Claude Code stores as "user" that the user did not type.
 NOT_TYPED = re.compile(
@@ -29,11 +29,20 @@ def image_blocks(content):
             and (b.get("source") or {}).get("type") == "base64"] if isinstance(content, list) else []
 
 
+def as_user(d):
+    """A message Claude read in the middle of a reply is filed as an attachment. This gives it the form of any other message."""
+    a = d.get("attachment") or {}
+    if d.get("type") != "attachment" or a.get("type") != "queued_command" or a.get("commandMode") != "prompt":
+        return d
+    return {**d, "type": "user", "message": {"role": "user", "content": a.get("prompt")},
+            "origin": a.get("origin"), "isMeta": a.get("isMeta")}
+
+
 def image_at(path, offset, n):
     """Image number n of the transcript line starting at byte `offset`: (type, base64)."""
     with open(path, "rb") as fh:
         fh.seek(offset)
-        d = json.loads(fh.readline())
+        d = as_user(json.loads(fh.readline()))
     src = image_blocks(d["message"]["content"])[n]["source"]
     return src["media_type"], src["data"]
 
@@ -113,11 +122,11 @@ class Index:
                 r["pos"] += len(line)
                 head = line[:4000]
                 title = b'-title"' in head
-                user = b'"type":"user"' in head or b'"role":"user"' in head
+                user = b'"type":"user"' in head or b'"role":"user"' in head or b'"queued_command"' in head
                 if not (title or user):
                     continue
                 try:
-                    d = json.loads(line)
+                    d = as_user(json.loads(line))
                 except ValueError:
                     continue
                 if d.get("type") == "custom-title":
@@ -134,7 +143,7 @@ class Index:
                         r["first"] = r["first"] or t[:400]
                         r["recent"] = (r["recent"] + [t[:300]])[-6:]
                         r["count"] += 1
-                        r["updated"] = d.get("timestamp") or r["updated"]
+                        r["updated"] = max(d.get("timestamp") or "", r["updated"])
 
 
 def title_of(r):
@@ -207,10 +216,11 @@ def parse(raw, offset=0):
     for line in raw.split(b"\n"):
         at, offset = offset, offset + len(line) + 1
         head = line[:4000]
-        if b'"role":"' not in head and b'"type":"user"' not in head and b'"type":"assistant"' not in head:
+        if b'"role":"' not in head and b'"type":"user"' not in head and b'"type":"assistant"' not in head \
+                and b'"queued_command"' not in head:
             continue
         try:
-            d = json.loads(line)
+            d = as_user(json.loads(line))
         except ValueError:
             continue
         if d.get("isSidechain") or d.get("type") not in ("user", "assistant"):

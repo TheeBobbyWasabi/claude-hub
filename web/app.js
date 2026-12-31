@@ -209,8 +209,9 @@ function draw() {
     if (view.live) parts.push(['live', `<div class="md">${md(view.live)}</div>`]);
     for (const a of view.asks) parts.push(['a' + a.id, askHtml(a)]);
     if (view.error) parts.push(['error', `<div class="box" role="alert"><p><strong>This message didn't finish.</strong></p>${esc(view.error)}</div>`]);
-    if (view.state !== 'idle' && !view.asks.length) parts.push(['state', `<div class="note">${view.state === 'working' ? 'Working…' : 'Waiting for another chat to finish…'}</div>`]);
+    if (view.state !== 'idle' && !view.asks.length) parts.push(['state', `<div class="note">${view.state === 'working' ? (view.background ? 'A command is still running in the background. Claude carries on when it ends.' : 'Working…') : 'Waiting for another chat to finish…<div><button data-now>Send now</button></div>'}</div>`]);
     view.queued.forEach((q, n) => parts.push(['q' + n, `<div class="you queued">${esc(q)}</div>`]));
+    if (view.queued.length && view.state === 'working') parts.push(['hold', '<div class="hold"><span>Claude reads this at its next step</span><button data-now>Send now</button></div>']);
   }
   // Only touch what changed, so open sections and half-filled answers survive.
   const log = $('log'), have = new Map([...log.children].map(e => [e.dataset.key, e]));
@@ -389,12 +390,12 @@ const names = () => shots.filter(s => !s.doc).map(s => s.name), docs = () => sho
 // ---- sending
 let pending = null, tick = null;
 function hidePick() { clearInterval(tick); pending = null; $('pick').hidden = true; }
-async function deliver(text, chat, title, copy) {
+async function deliver(text, chat, title, copy, urgent) {
   if (!ready()) return;
   const images = names(), files = docs();
   hidePick(); say('');
   try {
-    const r = await api('send', {text, images, files, chat, title, copy, mode: $('mode').value});
+    const r = await api('send', {text, images, files, chat, title, copy, mode: $('mode').value, now: urgent});
     if ($('text').value.trim() === text) { $('text').value = ''; grow(); }
     shots = shots.filter(s => !images.includes(s.name) && !files.includes(s.name)); drawShots();
     if (r.chat !== cur) show(r.chat); else await load();
@@ -414,8 +415,14 @@ function choose(p, why) {
   $('pick').innerHTML = `<div>${esc(why)}</div><div class="btns">${list.map(c => `<button data-to="${esc(c.id)}">${esc(c.title)}</button>`).join('')}<button data-do="new">New chat</button><button data-do="cancel">Cancel</button></div><div class="note">Or open any chat and send it there.</div>`;
   $('pick').hidden = false;
 }
-async function submit() {
+async function sendNow() {
+  try { await api('now', {chat: cur}); } catch (x) { say(x.message); }
+  return load().catch(() => {});
+}
+// urgent: like Send now, for this message and any that still wait.
+async function submit(urgent) {
   const text = $('text').value.trim();
+  if (urgent && cur && !text && !shots.length && view && view.queued.length) return sendNow();
   if (!(text || shots.length) || $('send').disabled || !ready()) return;
   const btw = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text);
   if (btw) {
@@ -424,7 +431,7 @@ async function submit() {
     if (!btw[1] || await askSide(btw[1].trim())) { $('text').value = ''; grow(); }
     return;
   }
-  if (cur) return deliver(text, cur);
+  if (cur) return deliver(text, cur, undefined, undefined, urgent);
   hidePick(); say('');
   $('send').disabled = true;
   $('pick').innerHTML = '<div>Finding the right chat…</div>'; $('pick').hidden = false;
@@ -463,7 +470,7 @@ let shifted = false, before = '';
 const lines = s => s.split('\n').length;
 $('text').onkeydown = e => {
   shifted = e.shiftKey && (!!e.code || !matchMedia('(pointer:coarse)').matches);
-  if (e.key === 'Enter' && !shifted && !e.isComposing) { e.preventDefault(); submit(); }
+  if (e.key === 'Enter' && !shifted && !e.isComposing) { e.preventDefault(); submit(e.ctrlKey || e.metaKey); }
 };
 $('text').addEventListener('beforeinput', e => {
   before = $('text').value;
@@ -566,6 +573,10 @@ async function codeClick(e) {
   return false;
 }
 $('log').onclick = async e => {
+  if ('now' in e.target.dataset) {
+    e.target.disabled = true;
+    return sendNow();
+  }
   if ('run' in e.target.dataset || 'copy' in e.target.dataset) return codeClick(e);
   const act = e.target.dataset.tidy;
   if (act) { if (await tidy(act, [cur])) { if (act === 'delete') { binView = false; show(null); } else await load().catch(x => say(x.message)); } return; }

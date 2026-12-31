@@ -92,5 +92,10 @@ The icons are inside the manifest as data, so nothing has to fetch them through 
 or Cloudflare Access sends its login page instead. The page shows an Install button when the browser offers it; "Not now" hides it on that device.
 
 ## Send now
-A message sent while a chat is working waits for that reply to finish. Send now on it (`/api/now`, `Run.now`) interrupts the reply, sends the message
-first, and tells Claude to carry on with the interrupted work afterwards (`CUT_NOTE`). On a chat waiting for other chats, it starts without waiting.
+Works like Claude Code's terminal. A message sent while a chat is working goes to the running Claude (`Run.hand_over`), which reads it at its next step, in the same reply.
+Send now (`/api/now`, or Ctrl+Enter, `Run.now`) makes Claude read everything that waits at once: a running command is moved to the background with the
+`background_tasks` control request and carries on; if Claude is only writing, the reply is cut off and the messages go next. The SDK has no public method for that
+request, so `_send_control_request` is used: check it after an SDK update.
+A reply is over when every message is answered and no moved command is left (`Run.follow`); until then the chat counts as working, and Stop ends the command.
+Claude Code files such messages as `queued_command` attachments; `store.as_user` makes them show like any other.
+On a chat waiting for other chats, Send now starts it without waiting.
