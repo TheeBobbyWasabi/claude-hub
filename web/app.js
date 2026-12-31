@@ -171,7 +171,10 @@ function drawNeeds() {
   const done = s.state === 'done', checking = s.checking ? ' <small>Updating\u2026</small>' : '';
   box.className = done ? 'done' : 'wait';
   const extra = s.optional.length ? `<details data-k="opt"><summary>${s.optional.length} optional ${s.optional.length === 1 ? 'idea' : 'ideas'}</summary><ul>${s.optional.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : '';
-  const h = `<div><strong>${done ? '\u2713 All done' : s.state === 'waiting' ? 'Waiting on you' : 'Not finished yet'}${checking}</strong>` +
+  // One line until opened. Opening or closing it is remembered on this device, for every chat.
+  const wide = localStorage.needsOpen === '1', left = s.items.filter(i => !i.done), more = left.length > 1 ? ` (${left.length})` : '';
+  const head = `<button type="button" id="fold" aria-expanded="${wide}"><strong>${done ? '\u2713 All done' : s.state === 'waiting' ? 'Waiting on you' : 'Not finished yet'}${more}${checking}</strong><span>${wide ? '' : esc(!done && left.length ? left[0].text : s.line || '')}</span><i aria-hidden="true"></i></button>`;
+  const h = !wide ? head : `<div>${head}` +
     (done && s.line ? `<p>${esc(s.line)}</p>` : '') +
     s.items.map((i, n) => `<label><input type="checkbox" data-need="${n}"${i.done ? ' checked' : ''}><span>${esc(i.text)}</span></label>`).join('') +
     (s.items.length > 2 ? `<button type="button" id="allneeds">Show ${s.items.length - 2} more</button>` : '') +
@@ -581,7 +584,10 @@ $('log').onclick = async e => {
     sc.scrollTop += sc.scrollHeight - h;
   } catch (x) { say(x.message); }
 };
-$('needs').onclick = e => { if (e.target.id === 'allneeds') $('needs').dataset.all = '1'; };
+$('needs').onclick = e => {
+  if (e.target.id === 'allneeds') $('needs').dataset.all = '1';
+  if (e.target.closest('#fold')) { localStorage.needsOpen = localStorage.needsOpen === '1' ? '0' : '1'; drawNeeds(); $('fold').focus(); }
+};
 $('needs').onchange = async e => {
   const i = view.status.items[e.target.dataset.need]; if (!i) return;
   try { await api('tick', {chat: cur, text: i.text, done: e.target.checked}); } catch (x) { say(x.message); }
@@ -695,6 +701,13 @@ $('slog').onclick = async e => {
   grow(); $('text').focus(); $('text').scrollTop = 1e9;
 };
 addEventListener('popstate', () => show(location.hash.slice(1) || null, false));
+
+// ---- installing as an app: browsers offer this only on the https address, and not once it is installed
+let offer = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('getapp').hidden = !!localStorage.noApp; });
+addEventListener('appinstalled', () => { offer = null; $('getapp').hidden = true; });
+$('install').onclick = () => { if (offer) offer.prompt(); offer = null; $('getapp').hidden = true; };
+$('noapp').onclick = () => { localStorage.noApp = '1'; $('getapp').hidden = true; };
 
 // ---- start
 function showLogin() { $('term').hidden = true; document.body.classList.remove('term'); $('app').hidden = true; $('login').hidden = false; if (source) source.close(); source = null; }

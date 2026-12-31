@@ -2,10 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="build" content="6f72f3d31d34">
+<meta name="build" content="f20d5dac458c">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Claude Hub</title>
-<link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-full.png"><meta name="theme-color" content="#f7ebd7">
+<!-- crossorigin: without the sign-in cookie, Cloudflare Access answers with its login page and the app can't be installed. -->
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <link rel="stylesheet" href="/xterm/xterm.css">
 <style>
 /* Change these to restyle the whole page. */
@@ -35,6 +37,7 @@ body::before{width:26rem;height:26rem;right:-5rem;bottom:-6rem}body::after{width
 #start #compose:focus-within{box-shadow:0 0 0 3px var(--you)}
 #limits{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:16px;font-size:14px}#limits>div{flex:1 1 240px;min-width:0}#limits p{margin:0;display:flex;justify-content:space-between;gap:10px}#limits p span{color:var(--dim)}
 #limits .bar{height:8px;margin-top:5px;border-radius:4px;background:var(--you);overflow:hidden}#limits .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}#limits .high b{color:var(--warn)}#limits .high i{background:var(--warn)}#limits>small{flex:1 0 100%;font-size:13px;color:var(--dim)}
+#getapp{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:16px;font-size:14px}#getapp span{flex:1 1 260px}
 #findrow{display:flex;gap:12px;align-items:center;margin-block:22px 12px}
 #findrow h2{white-space:nowrap;font-size:18px;margin:0;flex:1}
 #find{width:280px;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
@@ -53,9 +56,10 @@ body::before{width:26rem;height:26rem;right:-5rem;bottom:-6rem}body::after{width
 .pill.done{background:var(--done-bg);color:var(--done)}.pill.wait{background:var(--wait-bg);color:var(--wait)}
 .tile.iswait{border-color:var(--wait-bg);box-shadow:inset 5px 0 0 var(--wait)}
 .tile p.need{color:var(--tile-ink);-webkit-line-clamp:3}
-#needs{flex:none;max-height:38%;overflow-y:auto;padding:10px 20px;border-bottom:1px solid var(--line)}
+#needs{flex:none;max-height:38%;overflow-y:auto;padding:6px 20px;border-bottom:1px solid var(--line)}
 #needs>*{max-width:800px;margin-inline:auto}#needs.done{background:none;color:var(--done)}#needs.wait{background:var(--wait-bg);color:var(--wait)}
-#allneeds{display:none}#needs strong{display:block}#needs label{display:flex;gap:10px;align-items:flex-start;padding:5px 0;color:var(--ink);cursor:pointer}
+#allneeds{display:none}#fold{display:flex;gap:10px;align-items:center;width:100%;min-height:36px;padding:2px 0;border:0;background:none;color:inherit;text-align:left}#fold strong{white-space:nowrap}#fold span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--ink)}
+#fold i{flex:none;width:9px;height:9px;margin:0 4px 4px;border:solid;border-width:0 2px 2px 0;transform:rotate(45deg)}#fold[aria-expanded=true] i{margin:4px 4px 0;transform:rotate(225deg)}#needs label{display:flex;gap:10px;align-items:flex-start;padding:5px 0;color:var(--ink);cursor:pointer}
 #needs input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--done)}#needs input:checked+span{text-decoration:line-through;opacity:.7}
 #needs details,#needs p{color:inherit;font-size:14px;margin-block:2px 0}#needs ul{margin:4px 0;padding-left:1.3em}
 .tile.asks{--tile-ink:var(--ink);--tile-dim:var(--dim);border-color:var(--warn);background:var(--warn-bg)}.tile.busy{border-color:var(--tile-now)}
@@ -147,7 +151,7 @@ details details{margin-left:16px}details.err>summary{color:var(--warn)}
  #bar{gap:6px}#bar button,#mode{padding-inline:10px}#mode{padding-inline:2px}#home{padding:12px 12px calc(16px + env(safe-area-inset-bottom))}
  #findrow{flex-wrap:wrap}#find{width:100%}#top button{padding-inline:10px;font-size:14px}
  #list{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}.tile{padding:12px;min-height:128px}
- #needs{padding:8px 12px}#needs:not([data-all]) label:nth-of-type(n+3){display:none}#needs:not([data-all]) #allneeds{display:inline-block;min-height:34px;padding:4px 12px;font-size:14px}#top{padding:8px 12px}#scroll{padding:14px 12px}#foot{padding-inline:12px}
+ #needs{padding:4px 12px}#needs:not([data-all]) label:nth-of-type(n+3){display:none}#needs:not([data-all]) #allneeds{display:inline-block;min-height:34px;padding:4px 12px;font-size:14px}#top{padding:8px 12px}#scroll{padding:14px 12px}#foot{padding-inline:12px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -158,6 +162,7 @@ details details{margin-left:16px}details.err>summary{color:var(--warn)}
  <div id="home">
   <section id="start"><div id="hello"><h1>What do you want to work on?</h1><button id="quickbtn" aria-expanded="false">Quick chat</button></div><div id="homeslot"></div></section>
   <section id="limits" aria-label="Plan usage" hidden></section>
+  <div id="getapp" hidden><span>Install Claude Hub as an app on this device.</span><button id="install" class="main">Install app</button><button id="noapp">Not now</button></div>
   <div id="findrow"><h2 id="heading">Your chats</h2><button id="termbtn">Terminal</button><button id="selbtn">Select</button><input id="find" type="search" placeholder="Search chats" aria-label="Search chats"></div>
   <div id="selbar" hidden><span id="selnum" aria-live="polite"></span><button id="selold">Select unused 14+ days</button><span class="gap"></span><button id="act1" class="main"></button><button id="act2">Delete forever</button></div>
   <div id="list"></div>

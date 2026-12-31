@@ -3,6 +3,7 @@ import asyncio
 import base64
 import binascii
 import collections
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -48,6 +49,9 @@ NOTE = ("The user is talking to you through Claude Hub, a web page often opened 
         "```sh homelab2 or ```sh pc, for the machine it belongs on. The page then shows a Run button that opens a terminal "
         f"on that machine, already signed in as {terminal.ME.pw_name}, with the command typed in; they press Enter. So leave out ssh, prompts "
         "and placeholders, and use one block per step. sudo works there and asks for their password.")
+
+CUT_NOTE = ("\n\nThe user pressed Send now, so this message cut off what you were doing. Deal with it first. Then carry on with "
+            "the interrupted work, checking what was left half done, unless the message changes or cancels it.")
 
 DESIGNS = DATA / "designs"  # one folder per chat with the 3D files shown beside it
 DESIGN_NAME = re.compile(r"^\w[\w .()+-]{0,100}\.(stl|3mf|step|stp)$", re.I)
@@ -268,6 +272,8 @@ class Run:
         self.client = None
         self.live, self.prompt, self.started, self.images = "", "", "", []
         self.asks, self.error, self.stopping = {}, "", False
+        self.cut = False  # the current reply is being cut off for a message sent with Send now
+        self.go = asyncio.Event()  # start without waiting for other chats
         self.state = "idle"
         self.task = None
 
@@ -284,9 +290,11 @@ class Run:
                 job = self.queue.popleft()
                 self.prompt, self.started, self.live, self.error = job["text"], now(), "", ""
                 self.images = job["images"]
-                self.stopping, self.state = False, "waiting"
+                self.stopping, self.cut, self.state = False, False, "waiting"
+                if not job.get("cut"):
+                    self.go.clear()
                 send_event("changed", self.sid)
-                async with slots:
+                async with self.turn():
                     if self.stopping:
                         continue
                     self.state = "working"
@@ -304,6 +312,42 @@ class Run:
             wake.set()
             send_event("changed", self.sid)
 
+    @contextlib.asynccontextmanager
+    async def turn(self):
+        """Waits until few enough chats are working, or until the user presses Send now or Stop."""
+        slot, go = asyncio.ensure_future(slots.acquire()), asyncio.ensure_future(self.go.wait())
+        try:
+            await asyncio.wait({slot, go}, return_when=asyncio.FIRST_COMPLETED)
+            yield
+        finally:
+            go.cancel()
+            if not slot.cancel():  # it was granted, so give it back
+                slots.release()
+
+    async def now(self, n, text):
+        """Sends queued message n right away, cutting off the current reply. Without n: stop waiting for other chats."""
+        if n is None or self.state == "waiting":
+            self.go.set()
+            return self.state == "waiting"
+        if self.state != "working" or self.cut or not 0 <= n < len(self.queue) or not str(text).startswith(self.queue[n]["text"]):
+            return False
+        job = self.queue[n]
+        del self.queue[n]
+        job["cut"] = self.cut = True
+        self.queue.appendleft(job)
+        self.go.set()  # it takes over this chat's place, so it need not line up again
+        send_event("changed", self.sid)
+        for a in list(self.asks.values()):
+            if not a["future"].done():
+                a["future"].set_result(dict(allow=False, note="The user sent a new message instead of answering."))
+        for _ in range(100):  # the reply may only just be starting
+            if self.client or self.state != "working":
+                break
+            await asyncio.sleep(.1)
+        if self.client and self.cut:
+            await self.client.interrupt()
+        return True
+
     async def one(self, job):
         # A resumed chat keeps its original system prompt, so extra context goes in with the message.
         given = combine.untold(job.get("fork_of") or self.sid)  # chats combined mid-reply wait for the next message
@@ -312,6 +356,8 @@ class Run:
         if (job.get("fork_of") or self.sid) in combine.from_pc():
             extra += combine.PC_NOTE
 
+        if job.get("cut"):
+            extra += CUT_NOTE
         if job["images"]:
             extra += "\n\nThe images attached to this message are also saved as files, in order: " + ", ".join(
                 str(UPLOADS / n) for n in job["images"])
@@ -352,7 +398,7 @@ class Run:
                         send_event("live", self.sid, text=self.live)
                 elif isinstance(m, (AssistantMessage, UserMessage)):
                     send_event("changed", self.sid)
-                elif isinstance(m, ResultMessage) and m.is_error and not self.stopping:
+                elif isinstance(m, ResultMessage) and m.is_error and not (self.stopping or self.cut):
                     self.error = (m.result or "; ".join(m.errors or []) or m.subtype)[:600]
         finally:
             self.client = None
@@ -392,6 +438,7 @@ class Run:
     async def stop(self):
         self.stopping = True
         self.queue.clear()
+        self.go.set()
         for a in list(self.asks.values()):
             if not a["future"].done():
                 a["future"].set_result(dict(allow=False, note="The user pressed Stop."))
@@ -582,7 +629,8 @@ async def guard(req, handler):
 
 
 FILES = {"/": "index.html", "/app.js": "app.js", "/manifest.json": "manifest.json", "/icon.svg": "icon.svg",
-         "/view3d.js": "view3d.js", "/term.js": "term.js"}
+         "/view3d.js": "view3d.js", "/term.js": "term.js",
+         **{f"/{n}": n for n in ("icon-192.png", "icon-512.png", "icon-full.png")}}
 LIBRARY = re.compile(r"^[\w.]+\.(js|css)$")
 
 
@@ -802,6 +850,15 @@ async def answer(req):
         return bad("That question is no longer waiting", 404)
     a["future"].set_result(dict(allow=d.get("allow") is True, note=str(d.get("note") or "")[:2000],
                                 answers=d.get("answers")))
+    return web.json_response({})
+
+
+@routes.post("/api/now")
+async def send_now(req):
+    d = await req.json()
+    run, n = runs.get(d["chat"]), d.get("n")
+    if not run or not (n is None or type(n) is int) or not await run.now(n, d.get("text")):
+        return bad("That message is already on its way.", 409)
     return web.json_response({})
 
 

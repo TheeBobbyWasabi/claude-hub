@@ -85,3 +85,12 @@ quick chats, status checks, and the summaries made when a long chat is compacted
 ## Plan limits
 `limits.py` asks Claude Code for the plan's 5-hour and weekly use (the numbers behind `/usage`; costs no tokens), at most every 90 seconds and only
 while a home page is open. Shown under the message box, with extra-usage spending if that is turned on.
+
+## Installing as an app
+`web/manifest.json` and the PNG icons let browsers install the hub, only from its https address.
+The icons are inside the manifest as data, so nothing has to fetch them through Cloudflare Access. After changing an icon, rebuild them there. The manifest link needs `crossorigin="use-credentials"`,
+or Cloudflare Access sends its login page instead. The page shows an Install button when the browser offers it; "Not now" hides it on that device.
+
+## Send now
+A message sent while a chat is working waits for that reply to finish. Send now on it (`/api/now`, `Run.now`) interrupts the reply, sends the message
+first, and tells Claude to carry on with the interrupted work afterwards (`CUT_NOTE`). On a chat waiting for other chats, it starts without waiting.
