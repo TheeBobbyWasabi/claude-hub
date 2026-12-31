@@ -1,0 +1,14 @@
+[Unit]
+Description=Claude Hub web page
+
+[Service]
+WorkingDirectory=%h/claude-hub
+Environment=HUB_HOSTS=127.0.0.1
+Environment=HUB_PORT=8100
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/claude-hub/venv/bin/python hub.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

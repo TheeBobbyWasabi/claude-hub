@@ -1,0 +1,10 @@
+# Chats, uploads, passwords and your own addresses all live in data/: never commit it.
+/data/
+/venv/
+/tools/*
+!/tools/cad.sh
+__pycache__/
+*.new
+.env*
+*.key
+*.pem

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="build" content="6252c3eb9f4e">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Claude Hub</title>
+<link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/xterm/xterm.css">
+<style>
+/* Change these to restyle the whole page. */
+:root{--bg:#f7ebd7;--card:#fffaf2;--ink:#2b2521;--dim:#6a6058;--line:#e8d8bc;--accent:#985822;--on-accent:#ffffff;--you:#f0dfc4;--warn:#a03f22;--warn-bg:#fbe6dc;--code:#f2e4cc;--hero:#f7ebd7;--on-hero:#2b2521;--tile:#fffaf2;--tile-ink:#2b2521;--tile-dim:#6a6058;--tile-now:#985822;--done:#4c6124;--done-bg:#e4ebd0;--wait:#85500c;--wait-bg:#fcebc8;color-scheme:light}
+*{box-sizing:border-box;scrollbar-color:var(--line) var(--bg)}
+::placeholder{color:var(--dim);opacity:1}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:40px}
+button:hover{border-color:var(--accent)}
+button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Coffee-ring stains, the same as on Homepage (custom.css there). Remove this block for a plain background. */
+body{isolation:isolate}
+body::before,body::after{content:"";position:fixed;z-index:-1;pointer-events:none;background-color:rgb(120 100 80 / .07);-webkit-mask:var(--stain) center/contain no-repeat;mask:var(--stain) center/contain no-repeat;--stain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 420' fill='none' stroke='black'%3E%3Ccircle cx='210' cy='210' r='150' stroke-width='9' stroke-dasharray='700 60 120 62' transform='rotate(20 210 210)' opacity='1'/%3E%3Ccircle cx='213' cy='207' r='141' stroke-width='2.5' stroke-dasharray='420 90 300 76' transform='rotate(200 213 207)' opacity='0.7'/%3E%3Ccircle cx='206' cy='214' r='158' stroke-width='1.5' stroke-dasharray='260 200 400 133' transform='rotate(80 206 214)' opacity='0.6'/%3E%3C/svg%3E")}
+body::before{width:26rem;height:26rem;right:-5rem;bottom:-6rem}body::after{width:17rem;height:17rem;right:15rem;bottom:3rem;transform:rotate(130deg)}
+#app{height:100%}
+#home{height:100%;overflow-y:auto;padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
+#home>*{max-width:1240px;margin-inline:auto}
+#start{background:none;color:var(--on-hero);padding:4px 0}
+#start #sendbox{max-width:none}
+#start h1{font-size:22px;margin:0 0 12px;font-weight:600}
+#start #compose,#start #pick{color:var(--ink)}#start #msg{color:inherit}
+#start :focus-visible{outline-color:var(--ink)}#start #text:focus-visible{outline:0}
+#start #compose:focus-within{box-shadow:0 0 0 3px var(--you)}
+#findrow{display:flex;gap:12px;align-items:center;margin-block:22px 12px}
+#findrow h2{white-space:nowrap;font-size:18px;margin:0;flex:1}
+#find{width:280px;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.tile{background:var(--tile);color:var(--tile-ink);border-color:var(--line);display:flex;flex-direction:column;gap:6px;text-align:left;border-radius:12px;padding:14px 16px;min-height:136px}
+#selbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}#selbar .gap{flex:1}
+#bin{display:block;margin-top:18px;background:none}
+.tile[aria-pressed=true]{outline:4px solid var(--accent);outline-offset:2px}.tile[aria-pressed=true] small::before{content:"\2713  Selected. "}
+.tile b{font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.tile p{margin:0;font-size:14px;line-height:1.45;color:var(--tile-dim);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.tile small{margin-top:auto;font-size:13px;color:var(--tile-dim)}
+.tile:hover{border-color:var(--tile-now)}
+.tile .now{color:var(--tile-now);font-weight:600}.tile .ask{color:var(--warn);font-weight:600}
+.pill{align-self:flex-start;font-size:13px;font-weight:600;line-height:1.3;border-radius:20px;padding:3px 10px}
+.pill.done{background:var(--done-bg);color:var(--done)}.pill.wait{background:var(--wait-bg);color:var(--wait)}
+.tile.iswait{border-color:var(--wait-bg);box-shadow:inset 5px 0 0 var(--wait)}
+.tile p.need{color:var(--tile-ink);-webkit-line-clamp:3}
+#needs{flex:none;max-height:38%;overflow-y:auto;padding:10px 20px;border-bottom:1px solid var(--line)}
+#needs>*{max-width:800px;margin-inline:auto}#needs.done{background:none;color:var(--done)}#needs.wait{background:var(--wait-bg);color:var(--wait)}
+#allneeds{display:none}#needs strong{display:block}#needs label{display:flex;gap:10px;align-items:flex-start;padding:5px 0;color:var(--ink);cursor:pointer}
+#needs input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--done)}#needs input:checked+span{text-decoration:line-through;opacity:.7}
+#needs details,#needs p{color:inherit;font-size:14px;margin-block:2px 0}#needs ul{margin:4px 0;padding-left:1.3em}
+.tile.asks{--tile-ink:var(--ink);--tile-dim:var(--dim);border-color:var(--warn);background:var(--warn-bg)}.tile.busy{border-color:var(--tile-now)}
+#main{height:100%;display:flex;flex-direction:column;min-width:0;min-height:0}
+#top{display:flex;gap:10px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line);min-height:61px}
+#top div{min-width:0;flex:1}
+#title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#where{font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scroll{flex:1;overflow-y:auto;overflow-anchor:none;padding:20px}
+#body{flex:1;display:flex;min-height:0}#talk{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+#model{flex:0 0 46%;min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--card)}
+#model.full{position:fixed;inset:0;z-index:5;border:0}
+#mbar,#mparts{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px}#mbar .gap{flex:1}#model button{padding:4px 12px;font-size:14px}
+#mview{flex:1;min-height:0;position:relative;overflow:hidden}#mview canvas{display:block;position:absolute;inset:0}
+#minfo{padding:0 12px;font-size:14px;color:var(--dim)}#minfo b{color:var(--ink)}
+#mparts{max-height:96px;overflow-y:auto}#mparts button{display:flex;align-items:center;gap:7px;border-radius:20px}#mparts button[aria-pressed=false]{opacity:.6;text-decoration:line-through}
+#mparts i{width:12px;height:12px;border-radius:50%;border:1px solid var(--ink)}
+#mfiles{padding:0 12px 8px;max-height:30%;overflow-y:auto}#mfiles a{display:block;padding:6px 0;color:var(--accent);overflow-wrap:anywhere}
+body.term #app{height:52dvh}
+#term{position:fixed;inset:52dvh 0 0;z-index:6;display:flex;flex-direction:column;background:#1e1512;color:#fff8f0;border-top:3px solid var(--accent)}
+#tbar,#tkeys,#tform{display:flex;gap:6px;align-items:center;padding:6px 10px}#thosts{display:flex;gap:6px;flex:1;overflow-x:auto}
+#term button{background:#342620;border-color:#6e4e46;padding:4px 12px;min-height:36px;font-size:14px;white-space:nowrap}#term button:hover{border-color:#d9a662}
+#term button[aria-pressed=true],#term button.main{background:#d9a662;border-color:#d9a662;color:#1e1512;font-weight:600}#term :focus-visible{outline-color:#d9a662}
+#tinfo{padding:0 12px 4px;font-size:14px;color:#f0c98f}#tinfo:empty{display:none}
+#tview{flex:1;min-height:0;overflow:hidden;margin:0 4px 4px 12px}
+#tkeys{padding-block:0 6px;overflow-x:auto;flex:none}#tform{padding-top:0;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+#tin{flex:1;min-width:0;padding:8px 12px;border:1px solid #6e4e46;border-radius:8px;background:#261b17;color:#fff8f0;font-family:ui-monospace,monospace}#tin::placeholder{color:#bfa08c}
+@media(pointer:fine){#tkeys,#tform{display:none}}
+#log,#sendbox{max-width:800px;margin-inline:auto}
+#log{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}#log>*{grid-template-columns:minmax(0,1fr)}
+.you{justify-self:end;max-width:88%;background:var(--you);border-radius:12px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.queued{opacity:.65}
+.note{text-align:center;color:var(--dim);font-size:14px}
+.md{overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md h1,.md h2,.md h3,.md h4{font-size:1.08em;margin:1.2em 0 .4em}
+.md p,.md ul,.md ol{margin:.6em 0}.md ul,.md ol{padding-left:1.5em}
+.md code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:.88em}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow:auto;max-height:420px;margin:.6em 0;font-size:13.5px;line-height:1.45}
+.md pre code{background:none;padding:0;font-size:inherit}
+.code{margin:.6em 0;border:1px solid var(--line);border-radius:8px;background:var(--code);overflow:hidden}.code pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;border:0;border-radius:0}
+.code .acts{display:flex;justify-content:flex-end;gap:6px;padding:6px 6px 0}.code button{min-width:84px;min-height:36px;padding:4px 14px;font-size:14px}
+.tw{overflow-x:auto}.md table{border-collapse:collapse}.md td,.md th{border:1px solid var(--line);padding:5px 9px;text-align:left}
+.md a{color:var(--accent)}
+details{font-size:14px;color:var(--dim)}summary{cursor:pointer;padding:3px 0;overflow-wrap:anywhere}
+details details{margin-left:16px}details.err>summary{color:var(--warn)}
+.box{background:var(--warn-bg);border:1px solid var(--warn);border-radius:10px;padding:12px 14px}
+.box p{margin:0 0 8px}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.box label{display:block;padding:5px 0}.box input[type=text]{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+#foot{padding:10px 20px calc(14px + env(safe-area-inset-bottom))}
+#pick{background:var(--card);border:1px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+#pick .btns button{text-align:left}
+#compose{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px}
+#compose:focus-within{border-color:var(--accent)}
+#text{display:block;width:100%;border:0;outline:0;background:none;resize:none;max-height:40vh;padding:2px 4px}
+/* Chrome on Android only lets a keyboard insert pictures into a box marked like this. Typing stays plain text. */
+@media(any-pointer:coarse){#text{-webkit-user-modify:read-write}}
+#shots{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.shot{position:relative;width:76px;height:76px;border:1px solid var(--line);border-radius:8px;background:var(--code);display:grid;place-items:center;font-size:12px;color:var(--dim)}
+.shot img{width:100%;height:100%;object-fit:cover;border-radius:7px}.shot.busy img{opacity:.45}
+.shot button{position:absolute;top:-6px;right:-6px;min-height:0;width:28px;height:28px;padding:0;border-radius:50%;line-height:1}
+#compose.drop{outline:2px dashed var(--accent);outline-offset:3px}#image,#addfile{font-size:14px}.shot.doc{width:auto;max-width:220px;padding:6px 14px;overflow-wrap:anywhere;color:var(--ink)}
+.pics{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.pics img{display:block;max-width:min(280px,100%);max-height:240px;border-radius:8px;border:1px solid var(--line)}
+.pics+span:not(:empty){display:block;margin-top:8px}
+#bar button{white-space:nowrap}#bar{display:flex;gap:8px;align-items:center;margin-top:8px}#bar .gap{flex:1}
+#mode{font-size:14px;color:var(--dim);background:none;border:0;min-width:0}#fresh{font-size:14px}
+#msg{color:var(--warn);font-size:14px;margin-top:6px}
+#login{height:100%;display:grid;place-content:center;gap:12px;padding:20px}
+#login input{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);width:260px}
+@media(max-width:700px),(max-height:620px){#term{inset:0;border:0}#term button{padding-inline:9px}}
+/* Wide screens: the terminal is on the left, with the page beside it. Narrower ones keep it at the bottom. */
+@media(min-width:1000px) and (min-height:621px){body.term #app{height:100%;margin-left:44vw}#term{inset:0 auto 0 0;width:44vw;border-top:0;border-right:3px solid var(--accent)}
+ #tbar{flex-wrap:wrap;min-height:61px}#thosts{flex:1 0 auto}body.term #model.full{left:44vw}}
+@media(min-width:1000px) and (max-width:1599px) and (min-height:621px){body.term #body{flex-direction:column}body.term #model:not(.full){flex:0 0 45%;border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:560px){#tbar{flex-wrap:wrap}#thosts{flex:1 0 100%}#thosts button{flex:1}#tadd{flex:1}body.term #app{height:100%}}
+@media(max-width:700px){#body{flex-direction:column}#model{flex:0 0 45%;border-right:0;border-bottom:1px solid var(--line)}
+ #model button{padding:3px 7px;min-height:36px}#mbar{padding:6px 8px;gap:5px;flex-wrap:nowrap;white-space:nowrap}#mparts{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;flex:none;padding:4px 8px}#mfiles{padding-bottom:4px}
+ #model:not([hidden])+#talk #needs{max-height:104px}}
+/* While a phone's keyboard is open there is only room for the picture itself. */
+@media(max-width:700px) and (max-height:560px){#model:not(.full){flex-basis:38%}#model:not(.full)>:not(#mview),#model:not([hidden])+#talk #needs{display:none}}
+@media(max-width:760px){
+ #bar{gap:6px}#bar button,#mode{padding-inline:10px}#mode{padding-inline:2px}#home{padding:12px 12px calc(16px + env(safe-area-inset-bottom))}
+ #findrow{flex-wrap:wrap}#find{width:100%}#top button{padding-inline:10px;font-size:14px}
+ #list{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}.tile{padding:12px;min-height:128px}
+ #needs{padding:8px 12px}#needs:not([data-all]) label:nth-of-type(n+3){display:none}#needs:not([data-all]) #allneeds{display:inline-block;min-height:34px;padding:4px 12px;font-size:14px}#top{padding:8px 12px}#scroll{padding:14px 12px}#foot{padding-inline:12px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<form id="login" hidden><strong>Claude Hub</strong><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required><button class="main">Sign in</button><div id="pwmsg" role="alert"></div></form>
+<div id="app" hidden>
+ <div id="home">
+  <section id="start"><h1>What do you want to work on?</h1><div id="homeslot"></div></section>
+  <div id="findrow"><h2 id="heading">Your chats</h2><button id="termbtn">Terminal</button><button id="selbtn">Select</button><input id="find" type="search" placeholder="Search chats" aria-label="Search chats"></div>
+  <div id="selbar" hidden><span id="selnum" aria-live="polite"></span><button id="selold">Select unused 14+ days</button><span class="gap"></span><button id="act1" class="main"></button><button id="act2">Delete forever</button></div>
+  <div id="list"></div>
+  <button id="bin" hidden></button>
+ </div>
+ <main id="main" hidden>
+  <div id="top"><button id="back">All chats</button><div><div id="title"></div><div id="where"></div></div><button id="show3d" hidden>3D view</button><button id="rename">Rename</button><button id="remove">Remove</button></div>
+  <div id="body">
+  <section id="model" aria-label="3D design" hidden>
+   <div id="mbar"><button data-look="fit">Fit</button><button data-look="top">Top</button><button data-look="front">Front</button><button data-look="right">Side</button><span class="gap"></span><button id="msend">Send view</button><button id="mfull" aria-pressed="false">Full screen</button></div>
+   <div id="mview"></div>
+   <div id="minfo" aria-live="polite"></div>
+   <div id="mparts" role="group" aria-label="Parts shown"></div>
+   <details id="mfiles"><summary>Download files</summary><div></div></details>
+  </section>
+  <div id="talk">
+  <section id="needs" aria-label="What this chat is waiting on" hidden></section>
+  <div id="scroll"><div id="log"></div></div>
+  <div id="foot">
+   <div id="sendbox">
+    <div id="pick" hidden aria-live="polite"></div>
+    <form id="compose"><div id="shots" hidden></div><input id="file" type="file" accept="image/*" multiple hidden><input id="anyfile" type="file" multiple hidden><textarea id="text" rows="2" enterkeyhint="send" aria-label="Message"></textarea>
+     <div id="bar"><button type="button" id="image" aria-label="Add image">Image</button><button type="button" id="addfile" aria-label="Add file">File</button><button type="button" id="fresh">New chat</button><span class="gap"></span>
+      <select id="mode" aria-label="Permissions"><option value="auto">Auto</option><option value="ask">Ask first</option></select>
+      <button type="button" id="stop" hidden>Stop</button><button class="main" id="send">Send</button></div></form>
+    <div id="msg" role="alert"></div>
+   </div>
+  </div>
+  </div></div>
+ </main>
+</div>
+<section id="term" aria-label="Terminal" hidden>
+ <div id="tbar"><div id="thosts" role="group" aria-label="Machine"><button data-host="homelab1">HomeLab1</button><button data-host="homelab2">homelab2</button><button data-host="pc">PC</button></div><button id="tadd">Add to chat</button><button id="tend">End</button><button id="thide">Hide</button></div>
+ <div id="tinfo" role="status"></div>
+ <div id="tview"></div>
+ <div id="tkeys" role="group" aria-label="Keys"><button data-key="stop">Ctrl+C</button><button data-key="esc">Esc</button><button data-key="tab">Tab</button><button data-key="up" aria-label="Up">&uarr;</button><button data-key="down" aria-label="Down">&darr;</button></div>
+ <form id="tform"><input id="tin" type="text" placeholder="Type here" aria-label="Type into the terminal" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"><button class="main">Enter</button></form>
+</section>
+<script src="/app.js"></script>
+</body>
+</html>

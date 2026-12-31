@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up Claude Hub's code to GitHub when it changed
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

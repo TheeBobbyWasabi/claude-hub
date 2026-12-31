@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up Claude Hub's code to GitHub
+
+[Service]
+Type=oneshot
+ExecStart=%h/claude-hub/backup.sh
+TimeoutStartSec=120

@@ -1,0 +1,8 @@
+{
+ "pc": "you@192.0.2.10",
+ "pc_about": "often switched off; sudo there needs the user's password",
+ "pc_shell": "exec bash -l",
+ "pc_skip": "^-tmp",
+ "homelab2": "you@192.0.2.11",
+ "origins": "hub.example.com"
+}

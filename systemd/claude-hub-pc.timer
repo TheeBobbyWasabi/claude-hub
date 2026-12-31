@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for new Claude chats on the PC every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy new Claude chats from the PC into Claude Hub
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/claude-hub
+ExecStart=%h/claude-hub/venv/bin/python pc_sync.py
+TimeoutStartSec=900
+Nice=10

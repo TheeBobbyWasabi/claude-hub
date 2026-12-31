@@ -1,0 +1,69 @@
+# Claude Hub
+One web page for every Claude Code chat on this machine: `http://<server>:8100` (password in `data/password`).
+
+- `web/` the page. Colours are the variables at the top of `index.html`. Run `./publish.sh` after every change there, so open pages reload themselves.
+- `hub.py` the server: runs chats, approvals, and `pick()`, which chooses the chat (`ROUTER` is its instructions).
+- `store.py` reads `~/.claude/projects`. It never writes there.
+- Restart after editing Python: `systemctl --user restart claude-hub` (this ends any reply in progress).
+- Logs: `journalctl --user -u claude-hub`. Settings: `~/.config/systemd/user/claude-hub.service`.
+- Change the password: edit `data/password`, then restart. That signs every device out.
+
+## Combined chats
+`data/combined.json` says which older chats sit inside which main chat; `data/combined/` has readable copies.
+The original chats are untouched. Claude gets the summaries with the next message sent to the main chat from the hub.
+Undo: open the older chat from the main one and press "Separate it again".
+Combine more: `venv/bin/python combine.py <main chat id> <older chat id> ...`
+
+## Images
+Add with the Image button, paste, or drag and drop. The page shrinks big ones to 2000 px. Up to 8 per message.
+Uploads are kept in `data/uploads/` (never cleaned up automatically) so Claude can also use them as files.
+
+## Removing chats
+Remove hides a chat (`data/removed.json`); it can be restored from "Removed chats". "Delete forever" there erases the
+chat file, any older chats combined inside it, and its photos if no other chat mentions them. Chats in use are skipped.
+
+## What each chat is waiting on
+`status.py` has a small model read the end of a chat after each reply (terminal chats too, within about a minute of going quiet).
+Results are in `data/status.json`. Its `PROMPT` decides what counts as done, waiting or optional. Model: `HUB_STATUS_MODEL` (default sonnet).
+
+## 3D designs
+Files Claude saves in `data/designs/<chat id>/` show up beside that chat and update as they change (`DESIGN_NOTE` in `hub.py` tells it to).
+STL files are drawn; 3MF only if there are no STLs; STEP is download only. The view is `web/view3d.js`, using three.js in `web/three/`.
+Claude designs with build123d: `tools/cad.sh script.py` (memory capped at 1.5 GB). "Delete forever" also deletes a chat's designs.
+
+## Attaching files
+The File button takes any file up to 95 MB. STL, STEP and 3MF go to `data/designs/<chat id>/`; STEP and 3MF are split into one STL per part
+by `split3d.py`. Everything else goes to `data/files/<chat id>/`. "Delete forever" deletes both.
+To update page and server together: put page files in `data/web-next/`, then run `data/go-live.sh <backup folder>` with `systemd-run --user`.
+
+## Chats from the PC
+Copies of the PC's chats (`data/from-pc.json` lists them). Claude is told their files and commands are on the PC and how to reach it
+(`PC_NOTE` in `combine.py`). `pc_sync.py` looks for new and continued chats every 5 minutes (`claude-hub-pc.timer`), and never writes to the PC.
+A chat is copied once it has been quiet for 90 seconds. Continued in both places: kept as two chats. Deleted here: stays deleted.
+Folders matching `pc_skip` are left out. If the PC's address changes, change `pc` in `data/settings.json`.
+Log: `journalctl --user -u claude-hub-pc`. Turn off: `systemctl --user disable --now claude-hub-pc.timer`.
+
+## Terminal
+Run on a command block (or Terminal on the home page) opens `web/term.js`; `terminal.py` runs one terminal per machine (`HOSTS`). They open to just the prompt: naming the shell in `HOSTS` skips the login message, and the PC's fastfetch greeting is emptied there only.
+Commands are typed in, never run by themselves. Terminals keep going while the page is closed: 30 minutes for a resting HomeLab1 prompt,
+otherwise 4 hours without output. Only signed-in pages from the hub's own addresses can connect (`ORIGINS`).
+Claude marks the machine with ```` ```sh homelab1 ````, `homelab2` or `pc` (`NOTE` in `hub.py`).
+The panel is on the left from 1000 px wide, at the bottom below that, and fills phones (`body.term` rules in `index.html`).
+Restarting the hub ends open terminals, and `restart-when-idle.sh` waits while one is open.
+
+
+## Setting it up on another machine
+Needs Linux with systemd, Python 3.10+ and Claude Code already signed in (`~/.local/bin/claude`).
+1. Clone to `~/claude-hub`, then `mkdir -m 700 data`, `python3 -m venv venv` and `venv/bin/pip install -r requirements.txt`.
+2. Optional: copy `settings.example.json` to `data/settings.json` and fill in your other machines. Leave out ones you don't have; their terminal buttons then do nothing.
+3. Copy `systemd/claude-hub.service` to `~/.config/systemd/user/`, add the server's own address to `HUB_HOSTS`, and run `systemctl --user enable --now claude-hub`.
+4. The password is made on first start, in `data/password`.
+
+Anyone who can sign in can run commands on your machine. Keep it on your own network or behind a login such as Cloudflare Access.
+The 3D design tools (`tools/cad.sh`) also need a Python environment with build123d in `tools/cad`.
+
+## Backup to GitHub
+`claude-hub-backup.timer` runs `backup.sh` every 10 minutes and pushes any change to the code. `backup.sh now` does it at once.
+`data/` (chats, uploads, password, your addresses) is never uploaded, so it is not backed up by this.
+`check_private.py` stops the push if a change contains private text; add your own words to `data/private-words`.
+Log: `journalctl --user -u claude-hub-backup`.
