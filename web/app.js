@@ -635,7 +635,7 @@ function openSide(on) {
   (cur ? $('body') : $('app')).append($('side')); fitSide();
   $('sname').textContent = cur ? 'Side chat' : 'Quick chat'; $('side').setAttribute('aria-label', $('sname').textContent);
   $('stext').placeholder = cur ? 'Ask on the side' : 'Ask a quick question'; $('stext').setAttribute('aria-label', cur ? 'Side question' : 'Quick question');
-  $('shint').textContent = cur ? HINT : "For one-off questions that don't need their own chat. Claude can search the web, but can't see your files, servers or other chats. This is cleared after a day without questions, or when the hub restarts.";
+  $('shint').textContent = cur ? HINT : "For one-off questions that don't need their own chat. Claude has the same access as in a normal chat: your files, servers, notes and the web. It can't ask for approval here, so for bigger jobs use Continue as a chat. This is cleared after a day without questions, or when the hub restarts.";
   if (!on) { $('stext').value = ''; side = {items: [], now: null}; sideNo++; drawSide(); return; }
   loadSide().then(() => { $('sscroll').scrollTop = 1e9; }).catch(e => { $('smsg').textContent = e.message; });
 }
