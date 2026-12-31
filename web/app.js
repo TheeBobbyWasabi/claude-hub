@@ -216,6 +216,7 @@ function draw() {
   $('remove').hidden = !view || !!view.into || !!view.removed;
   $('rename').hidden = !cur; $('stop').hidden = !(cur && view && view.state !== 'idle');
   $('fresh').hidden = !!cur;
+  $('sidebtn').hidden = !view || !!view.into || !!view.removed; fitSide();
   $('text').placeholder = cur ? 'Reply in this chat' : 'Type anything. It goes to the chat it belongs to, or starts a new one.';
 }
 async function load(first) {
@@ -240,7 +241,7 @@ function show(id, push = true) {
   (id ? $('foot') : $('homeslot')).append($('sendbox')); hidePick(); say('');
   if (push) history.pushState(null, '', id ? '#' + id : '#');
   delete $('needs').dataset.all;
-  $('log').innerHTML = ''; draw(); draw3(); drawList();
+  $('log').innerHTML = ''; draw(); draw3(); drawList(); openSide(false);
   if (id) load(true).catch(e => say(e.message));
 }
 
@@ -395,6 +396,13 @@ function choose(p, why) {
 async function submit() {
   const text = $('text').value.trim();
   if (!(text || shots.length) || $('send').disabled || !ready()) return;
+  const btw = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text);
+  if (btw) {
+    if (shots.length) return say(`A ${cur ? 'side' : 'quick'} chat can't take images or files.`);
+    openSide(true);
+    if (!btw[1] || await askSide(btw[1].trim())) { $('text').value = ''; grow(); }
+    return;
+  }
   if (cur) return deliver(text, cur);
   hidePick(); say('');
   $('send').disabled = true;
@@ -520,18 +528,24 @@ $('tadd').onclick = async () => {
   if (innerWidth <= 700 || innerHeight <= 620) m.hide();
   grow(); $('text').focus();
 };
-$('log').onclick = async e => {
+// Copy and Run on a command block. Says whether the click was one of those.
+async function codeClick(e) {
   if ('run' in e.target.dataset) {
     let c = e.target.closest('.code').querySelector('code').textContent;
     if (/^\s*\$ /.test(c)) c = c.split('\n').filter(l => /^\s*\$ /.test(l)).map(l => l.replace(/^\s*\$ /, '')).join('\n');
-    return terminal(e.target.dataset.run, c);
+    terminal(e.target.dataset.run, c);
+    return true;
   }
   if ('copy' in e.target.dataset) {
     const b = e.target, ok = await copy(b.closest('.code').querySelector('code').textContent);
     b.textContent = ok ? 'Copied' : "Couldn't copy"; b.setAttribute('aria-live', 'polite');
     clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = 'Copy'; }, 2000);
-    return;
+    return true;
   }
+  return false;
+}
+$('log').onclick = async e => {
+  if ('run' in e.target.dataset || 'copy' in e.target.dataset) return codeClick(e);
   const act = e.target.dataset.tidy;
   if (act) { if (await tidy(act, [cur])) { if (act === 'delete') { binView = false; show(null); } else await load().catch(x => say(x.message)); } return; }
   if (e.target.dataset.open) return show(e.target.dataset.open);
@@ -566,6 +580,102 @@ $('log').onsubmit = async e => {
   say('');
   try { await api('answer', {chat: cur, id: a.id, allow, answers}); } catch (x) { say(x.message); }
 };
+// ---- side chat, like /btw in the terminal: questions about this chat that never become part of it.
+// On the home page the same panel is the quick chat, for one-off questions that aren't kept.
+const HINT = $('shint').textContent, sideId = () => cur || 'quick';
+let side = {items: [], now: null}, sideNo = 0;
+// Beside the chat when there is room for both, otherwise over it.
+function fitSide() {
+  const over = cur ? $('body').clientWidth < ($('model').hidden ? 900 : 1500) : $('app').clientWidth < 1000;
+  $('side').classList.toggle('over', over); $('app').classList.toggle('quick', !cur && !over && !$('side').hidden);
+}
+new ResizeObserver(fitSide).observe($('app'));new ResizeObserver(fitSide).observe($('body'));
+function drawSide() {
+  const sc = $('sscroll'), atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
+  const parts = side.items.map(i => `<div class="you">${esc(i.q)}</div>${i.a ? `<div class="md">${md(i.a)}</div><button class="add" data-add="${esc(i.id)}">${cur ? 'Add to chat' : 'Continue as a chat'}</button>` : ''}${i.error ? `<div class="box">${esc(i.error)}</div>` : ''}`);
+  if (side.now) parts.push(`<div class="you">${esc(side.now.q)}</div>${side.now.live ? `<div class="md">${md(side.now.live)}</div>` : '<div class="note">Thinking\u2026</div>'}`);
+  const log = $('slog');
+  parts.forEach((h, n) => {
+    let e = log.children[n];
+    if (!e) { e = document.createElement('div'); e.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0'; log.append(e); }
+    if (e._h !== h) e.innerHTML = e._h = h;
+  });
+  while (log.children.length > parts.length) log.lastElementChild.remove();
+  $('shint').hidden = !!parts.length; $('sclear').hidden = !side.items.length || !!side.now;
+  $('sstop').hidden = !side.now; $('ssend').hidden = !!side.now;
+  if (atEnd) sc.scrollTop = sc.scrollHeight;
+}
+async function loadSide() {
+  const id = sideId(), no = ++sideNo;
+  const d = await api('side/' + id);
+  if (id === sideId() && no === sideNo && !$('side').hidden) { side = d; drawSide(); }
+}
+function openSide(on) {
+  if ($('side').hidden === !on && on) return;
+  $('side').hidden = !on; $('smsg').textContent = '';
+  for (const b of ['sidebtn', 'quickbtn']) $(b).setAttribute('aria-expanded', on && (b === 'sidebtn') === !!cur);
+  (cur ? $('body') : $('app')).append($('side')); fitSide();
+  $('sname').textContent = cur ? 'Side chat' : 'Quick chat'; $('side').setAttribute('aria-label', $('sname').textContent);
+  $('stext').placeholder = cur ? 'Ask on the side' : 'Ask a quick question'; $('stext').setAttribute('aria-label', cur ? 'Side question' : 'Quick question');
+  $('shint').textContent = cur ? HINT : "For one-off questions that don't need their own chat. Claude can search the web, but can't see your files, servers or other chats. This is cleared after a day without questions, or when the hub restarts.";
+  if (!on) { $('stext').value = ''; side = {items: [], now: null}; sideNo++; drawSide(); return; }
+  loadSide().then(() => { $('sscroll').scrollTop = 1e9; }).catch(e => { $('smsg').textContent = e.message; });
+}
+async function askSide(text) {
+  if (!text) return false;
+  $('smsg').textContent = '';
+  try {
+    await api('side', {chat: sideId(), text});
+    await loadSide(); $('sscroll').scrollTop = 1e9;
+    return true;
+  } catch (e) { $('smsg').textContent = e.message; return false; }
+}
+const growSide = () => { const t = $('stext'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+let sideSending = false;
+async function submitSide() {
+  const t = $('stext').value.trim(); if (!t || sideSending) return;
+  sideSending = true;
+  try { if (await askSide(t) && $('stext').value.trim() === t) { $('stext').value = ''; growSide(); } } finally { sideSending = false; }
+}
+$('sidebtn').onclick = () => { openSide($('side').hidden); if (!$('side').hidden) $('stext').focus(); };
+// Text already typed in the big box goes along, like the New chat button does.
+$('quickbtn').onclick = async () => {
+  const t = $('text').value.trim();
+  if (!t && !$('side').hidden) return openSide(false);
+  if (t && shots.length) return say("A quick chat can't take images or files.");
+  hidePick(); say(''); openSide(true); $('stext').focus();
+  if (t && await askSide(t.replace(/^\/btw\s*/i, '')) && $('text').value.trim() === t) { $('text').value = ''; grow(); }
+};
+$('sclose').onclick = () => { openSide(false); $(cur ? 'sidebtn' : 'quickbtn').focus(); };
+$('side').onkeydown = e => { if (e.key === 'Escape') $('sclose').click(); };
+$('sform').onsubmit = e => { e.preventDefault(); submitSide(); };
+$('sstop').onclick = () => api('side/stop', {chat: sideId()}).catch(e => { $('smsg').textContent = e.message; });
+$('sclear').onclick = async () => { try { await api('side/clear', {chat: sideId()}); await loadSide(); } catch (e) { $('smsg').textContent = e.message; } };
+// Enter asks, Shift+Enter adds a line; see the main message box for why phones need the second and third way.
+let sideShift = false, sideBefore = '';
+$('stext').onkeydown = e => {
+  sideShift = e.shiftKey && (!!e.code || !matchMedia('(pointer:coarse)').matches);
+  if (e.key === 'Enter' && !sideShift && !e.isComposing) { e.preventDefault(); submitSide(); }
+};
+$('stext').addEventListener('beforeinput', e => {
+  sideBefore = $('stext').value;
+  if (!sideShift && e.cancelable && (/^insert(LineBreak|Paragraph)$/.test(e.inputType) || (e.inputType === 'insertText' && e.data === '\n'))) { e.preventDefault(); submitSide(); }
+});
+$('stext').oninput = e => {
+  const t = $('stext'), at = t.selectionStart, typed = !/^(insertFrom|delete|history)/.test(e.inputType || 'insertFrom');
+  if (typed && !sideShift && t.value[at - 1] === '\n' && lines(t.value) === lines(sideBefore) + 1) { t.value = t.value.slice(0, at - 1) + t.value.slice(at); submitSide(); }
+  sideBefore = t.value; growSide();
+};
+$('slog').onclick = async e => {
+  if (await codeClick(e)) return;
+  const i = side.items.find(x => x.id === e.target.dataset.add); if (!i) return;
+  const old = $('text').value.trimEnd();
+  // A chat already knows its own story, so it gets one answer; a new one gets the quick chat up to here.
+  const said = (cur ? [i] : side.items.slice(0, side.items.indexOf(i) + 1).filter(x => x.a)).map(x => `Q: ${x.q}\nA: ${x.a}`).join('\n\n');
+  $('text').value = (old ? old + '\n\n' : '') + `From a ${cur ? 'side' : 'quick'} chat:\n${said}\n\n`;
+  if ($('side').classList.contains('over')) openSide(false);
+  grow(); $('text').focus(); $('text').scrollTop = 1e9;
+};
 addEventListener('popstate', () => show(location.hash.slice(1) || null, false));
 
 // ---- start
@@ -584,11 +694,14 @@ async function begin() {
   $('login').hidden = true; $('app').hidden = false; say('');
   if (source) source.close();
   source = new EventSource('/api/events');
-  source.onopen = () => { soon(); freshen(); };
+  source.onopen = () => { soon(); freshen(); if (!$('side').hidden) loadSide().catch(() => {}); };
   source.onmessage = m => {
     const e = JSON.parse(m.data);
     if (e.kind === 'live') { if (e.chat === cur && view) { view.live = e.text; draw(); } }
-    else if (e.chat === cur) soon();
+    else if (e.kind === 'side') {
+      if (e.chat !== sideId() || $('side').hidden) return;
+      if (e.text && side.now) { side.now.live = e.text; drawSide(); } else loadSide().catch(() => {});
+    } else if (e.chat === cur) soon();
     else loadList().catch(() => {});
   };
   show(location.hash.slice(1) || null, false);
@@ -600,7 +713,7 @@ async function freshen() {
   try {
     const r = await fetch('/', {cache: 'no-store'});
     const v = r.ok && !r.redirected ? buildOf(new DOMParser().parseFromString(await r.text(), 'text/html')) : null;
-    if (v && v !== buildOf(document) && !$('text').value && !shots.length && !pending && $('term').hidden) location.reload();
+    if (v && v !== buildOf(document) && !$('text').value && $('side').hidden && !shots.length && !pending && $('term').hidden) location.reload();
   } catch (e) { /* the hub is restarting; the next check will do */ }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && source) { soon(); freshen(); } });

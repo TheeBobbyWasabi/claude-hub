@@ -3,10 +3,15 @@
 Each question goes to a throwaway copy of the chat, so Claude knows everything said so far, even while the chat itself is
 working. The copy is never saved, can't use tools, and the chat never sees it. data/side/<chat id>.json keeps the
 questions and answers for the page only.
+
+The quick chat on the home page works the same way without a chat behind it. It can search the web, and is only kept in
+memory: gone after a day without questions, or when the hub restarts.
 """
 import asyncio
 import json
 import logging
+import os
+import time
 import uuid
 from pathlib import Path
 
@@ -27,11 +32,24 @@ something, say so in one sentence and suggest asking in the main chat.
 The question:
 {text}
 </side-question>"""
+QUICK = "quick"  # stands in for a chat id
+QUICK_MODEL = os.environ.get("HUB_QUICK_MODEL", "sonnet")
+QUICK_KEPT = 24 * 3600
+QUICK_PROMPT = """You answer quick one-off questions in a small panel on the user's own web page, often read on a phone. \
+Be brief and direct: lead with the answer, and use plain words. Search the web when the answer may have changed or you are \
+not sure, and say where it came from. You can't see the user's files, computers or other chats, and can't run or change \
+anything. If a question needs that, say so in one sentence and suggest starting a real chat for it. Never put personal \
+details from the question into a web search."""
+quick = dict(items=[], at=0.0)
 log = logging.getLogger("hub")
 busy = {}  # chat id: Side
 
 
 def load(sid):
+    if sid == QUICK:
+        if time.time() - quick["at"] > QUICK_KEPT:
+            quick["items"] = []
+        return quick["items"]
     try:
         return json.loads((FOLDER / f"{sid}.json").read_text())
     except (FileNotFoundError, ValueError):
@@ -39,6 +57,9 @@ def load(sid):
 
 
 def save(sid, items):
+    if sid == QUICK:
+        quick.update(items=items[-KEEP:], at=time.time())
+        return
     FOLDER.mkdir(mode=0o700, exist_ok=True)
     tmp = FOLDER / f"{sid}.tmp"
     tmp.write_text(json.dumps(items[-KEEP:]))
@@ -47,6 +68,9 @@ def save(sid, items):
 
 
 def forget(sid):
+    if sid == QUICK:
+        quick["items"] = []
+        return
     (FOLDER / f"{sid}.json").unlink(missing_ok=True)
 
 
@@ -62,21 +86,28 @@ class Side:
 
     async def answer(self):
         old = [i for i in load(self.sid) if i.get("a")][-TOLD:]
-        before = "\nEarlier side questions and your answers:\n" + "\n\n".join(
+        before = "\nEarlier questions and your answers:\n" + "\n\n".join(
             f"Q: {i['q']}\nA: {i['a']}" for i in old) + "\n" if old else ""
-        # Same tools and settings as the chat itself, so what Claude has already read of it is reused; the hook blocks their use.
-        client = ClaudeSDKClient(ClaudeAgentOptions(
-            cli_path=self.cli, cwd=self.cwd, resume=self.sid, fork_session=True, session_id=str(uuid.uuid4()),
-            permission_mode="default", setting_sources=["user", "project", "local"], include_partial_messages=True,
-            max_buffer_size=50_000_000, max_turns=4, system_prompt={"type": "preset", "preset": "claude_code"},
-            hooks={"PreToolUse": [HookMatcher(hooks=[no_tools])]}, extra_args={"no-session-persistence": None}))
+        both = dict(cli_path=self.cli, cwd=self.cwd, permission_mode="default", include_partial_messages=True,
+                    max_buffer_size=50_000_000, extra_args={"no-session-persistence": None})
+        if self.sid == QUICK:
+            opts = dict(model=QUICK_MODEL, system_prompt=QUICK_PROMPT, setting_sources=[], strict_mcp_config=True,
+                        tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], max_turns=12)
+            prompt = f"{before}\n{self.text}".strip()
+        else:
+            # Same tools and settings as the chat itself, so what Claude has already read of it is reused; the hook blocks their use.
+            opts = dict(resume=self.sid, fork_session=True, session_id=str(uuid.uuid4()), max_turns=4,
+                        setting_sources=["user", "project", "local"], system_prompt={"type": "preset", "preset": "claude_code"},
+                        hooks={"PreToolUse": [HookMatcher(hooks=[no_tools])]})
+            prompt = ASK.format(before=before, text=self.text)
+        client = ClaudeSDKClient(ClaudeAgentOptions(**both, **opts))
         text, error = "", ""
         try:
             await client.connect()
             self.client = client
             if self.stopped:
                 return "", "Stopped."
-            await client.query(ASK.format(before=before, text=self.text))
+            await client.query(prompt)
             async for m in client.receive_response():
                 if isinstance(m, StreamEvent) and not m.parent_tool_use_id:
                     e = m.event
@@ -121,7 +152,7 @@ def routes(chats, tell, cli):
     @r.get("/api/side/{id}")
     async def view(req):
         sid = req.match_info["id"]
-        if not store.UUID.match(sid):
+        if sid != QUICK and not store.UUID.match(sid):
             return no("No such chat", 404)
         b = busy.get(sid)
         return web.json_response(dict(items=load(sid), now=dict(q=b.text, live=b.live) if b else None))
@@ -132,7 +163,8 @@ def routes(chats, tell, cli):
         sid, text = d.get("chat"), str(d.get("text") or "").strip()
         if not text or len(text) > MAX_TEXT:
             return no("Nothing to ask" if not text else "That question is too long.")
-        c = (await chats()).get(sid)
+        # The quick chat runs in the data folder, not among the user's own files.
+        c = dict(into=None, removed=None, path=True, cwd=str(FOLDER.parent)) if sid == QUICK else (await chats()).get(sid)
         if not c:
             return no("No such chat", 404)
         if c["into"] or c["removed"]:
@@ -162,7 +194,7 @@ def routes(chats, tell, cli):
     @r.post("/api/side/clear")
     async def clear(req):
         sid = str((await req.json()).get("chat"))
-        if not store.UUID.match(sid) or sid in busy:
+        if (sid != QUICK and not store.UUID.match(sid)) or sid in busy:
             return no("Wait for the answer first.", 409)
         forget(sid)
         tell("side", sid, done=True)
