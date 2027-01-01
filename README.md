@@ -100,3 +100,8 @@ request, so `_send_control_request` is used: check it after an SDK update.
 A reply is over when every message is answered and no moved command is left (`Run.follow`); until then the chat counts as working, and Stop ends the command.
 Claude Code files such messages as `queued_command` attachments; `store.as_user` makes them show like any other.
 On a chat waiting for other chats, Send now starts it without waiting.
+
+## Asking Gemini
+Claude can ask Google's Gemini for a second opinion with `tools/ask_gemini.py`, when told to or when it is stuck (`NOTE` in `hub.py` says when and how).
+The key goes in `data/gemini-key` (only readable by you). `gemini-3.8-flash` is the default and has a free tier; `--best` tries `gemini-4-carbon`, which needs billing.
+On the free tier Google may use what is sent to improve its products. The script refuses text that looks like a password or key, and files that usually hold them.

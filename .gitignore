@@ -3,6 +3,7 @@
 /venv/
 /tools/*
 !/tools/cad.sh
+!/tools/ask_gemini.py
 __pycache__/
 *.new
 .env*
