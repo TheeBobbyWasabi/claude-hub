@@ -154,6 +154,37 @@ async function loadList() { chats = await api('chats'); drawList(); }
 function toolHtml(t) {
   return `<details data-k="${esc(t.id)}"${t.error ? ' class="err"' : ''}><summary>${esc(t.name)}${t.detail ? ': ' + esc(t.detail) : ''}</summary><pre>${esc(t.input)}</pre>${t.result ? `<pre>${esc(t.result)}</pre>` : ''}</details>`;
 }
+// Your messages can be edited: Claude starts over from there (POST /api/edit). One it hasn't read yet is just reworded.
+let editing = null;  // {id, old, text}
+const PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>';
+function withPen(id, html, text, after) {
+  if (!id) return html;
+  if (!editing || editing.id !== id) return `<div class="row"><button class="pen" data-edit="${esc(id)}" aria-label="Edit this message">${PEN}</button>${html}</div>`;
+  const note = id.startsWith('job-') ? "Claude hasn't read this yet." : `Claude starts over from here${after ? `, and ${after === 1 ? 'your later message' : `your ${after} later messages`} and the replies go away` : ''}. Files it already changed stay changed.`;
+  return `<form class="editing" data-editform><textarea rows="2" aria-label="Edit message"></textarea><p>${note}</p><div class="btns"><button type="button" data-unedit>Cancel</button><button class="main">Save</button></div></form>`;
+}
+function growEdit(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+function startEdit(id) {
+  const all = [...older, ...view.items], i = all.find(x => x.id === id || x.job === id), q = view.queued_ids.indexOf(id);
+  const text = i ? i.text : q >= 0 ? view.queued_text[q] : null; if (text === null) return;
+  editing = {id, old: text, text}; draw();
+  const t = document.querySelector('.editing textarea'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+async function saveEdit(f) {
+  const e = editing, text = e.text.trim();
+  if (text === e.old.trim()) { editing = null; return draw(); }
+  const b = f.querySelector('.main'); f.querySelectorAll('button,textarea').forEach(x => { x.disabled = true; }); b.textContent = 'Saving\u2026'; say('');
+  e.saving = true;
+  try {
+    await api('edit', {chat: cur, id: e.id, text, mode: $('mode').value});
+    if (editing === e) editing = null;
+    await load(); $('scroll').scrollTop = $('scroll').scrollHeight; loadList();
+  } catch (x) {
+    say(x.message); e.saving = false;
+    f.querySelectorAll('button,textarea').forEach(y => { y.disabled = false; }); b.textContent = 'Save';
+    load().catch(() => {});
+  }
+}
 function youHtml(i) {
   if (!(i.images || []).length) return `<div class="you">${esc(i.text)}</div>`;
   return `<div class="you"><div class="pics">${i.images.map((u, n) => `<a href="/api/${esc(u)}" target="_blank" rel="noopener"><img src="/api/${esc(u)}" alt="Attached image ${n + 1}"></a>`).join('')}</div><span>${esc(i.text)}</span></div>`;
@@ -202,17 +233,25 @@ function draw() {
       parts.push(['g' + group[0].id, `<details data-k="g${esc(group[0].id)}"><summary>${group.length === 1 ? '1 step' : group.length + ' steps'}${bad ? `, ${bad} with an error` : ''}: ${esc(lastT.name)} ${esc(lastT.detail)}</summary>${group.map(toolHtml).join('')}</details>`]);
       group = [];
     };
-    for (const i of [...older, ...view.items]) {
+    const all = [...older, ...view.items], can = !view.into && !view.removed && !view.elsewhere;
+    const since = all.reduce((n, i, at) => i.kind === 'note' ? at : n, -1), yours = all.filter(i => i.kind === 'you');
+    const penOf = i => !can ? '' : i.job || (i.id !== 'pending' && all.indexOf(i) > since ? i.id : '');
+    if (editing && !editing.saving && !yours.some(i => penOf(i) === editing.id) && !view.queued_ids.includes(editing.id)) {
+      // Claude read it while you were typing: carry on with the same message where it is now.
+      const now = yours.filter(i => i.text.trim() === editing.old.trim() && penOf(i)).pop();
+      if (now) editing.id = penOf(now);
+    }
+    for (const i of all) {
       if (i.kind === 'tool') { group.push(i); continue; }
       flush();
-      parts.push([i.id, i.kind === 'you' ? youHtml(i) : i.kind === 'note' ? `<div class="note">${esc(i.text)}</div>` : `<div class="md">${md(i.text)}</div>`]);
+      parts.push([i.id, i.kind === 'you' ? withPen(penOf(i), youHtml(i), i.text, yours.length - 1 - yours.indexOf(i)) : i.kind === 'note' ? `<div class="note">${esc(i.text)}</div>` : `<div class="md">${md(i.text)}</div>`]);
     }
     flush();
     if (view.live) parts.push(['live', `<div class="md">${md(view.live)}</div>`]);
     for (const a of view.asks) parts.push(['a' + a.id, askHtml(a)]);
     if (view.error) parts.push(['error', `<div class="box" role="alert"><p><strong>This message didn't finish.</strong></p>${esc(view.error)}</div>`]);
     if (view.state !== 'idle' && !view.asks.length) parts.push(['state', `<div class="note">${view.state === 'working' ? (view.background ? 'A command is still running in the background. Claude carries on when it ends.' : 'Working…') : 'Waiting for another chat to finish…<div><button data-now>Send now</button></div>'}</div>`]);
-    view.queued.forEach((q, n) => parts.push(['q' + n, `<div class="you queued">${esc(q)}</div>`]));
+    view.queued.forEach((q, n) => parts.push(['q' + (view.queued_ids[n] || n), withPen(can && view.queued_ids[n], `<div class="you queued">${esc(q)}</div>`, q, 0)]));
     if (view.queued.length && view.state === 'working') parts.push(['hold', '<div class="hold"><span>Claude reads this at its next step</span><button data-now>Send now</button></div>']);
   }
   // Only touch what changed, so open sections and half-filled answers survive.
@@ -226,6 +265,8 @@ function draw() {
       const open = new Set([...e.querySelectorAll('details[open]')].map(x => x.dataset.k));
       e.innerHTML = e._h = h;
       e.querySelectorAll('details').forEach(x => { x.open = open.has(x.dataset.k); });
+      const t = e.querySelector('.editing textarea');
+      if (t) { t.value = editing.text; setTimeout(() => growEdit(t)); t.oninput = () => { editing.text = t.value; growEdit(t); }; }
       if (k[0] === 'y') e.className = '';
     }
     e.style.display = 'grid';
@@ -248,6 +289,7 @@ async function load(first) {
   const id = cur, no = ++loadNo;
   const d = await api('chat/' + id);
   if (id !== cur || no !== loadNo) return;
+  if (view && d.edits !== view.edits) { older = []; first = first || 'edit'; }  // what an edit replaced is gone
   if (first) start = d.start;
   else if (view && d.start > view.start) {
     // The window moved on; keep what was already on screen above it.
@@ -257,10 +299,10 @@ async function load(first) {
   const ids = new Set(d.items.map(i => i.id));
   older = older.filter(i => !ids.has(i.id));
   view = d; draw(); draw3();
-  if (first) $('scroll').scrollTop = $('scroll').scrollHeight;
+  if (first === true) $('scroll').scrollTop = $('scroll').scrollHeight;
 }
 function show(id, push = true) {
-  cur = id; older = []; view = null; start = 0; loadNo++;
+  cur = id; editing = null; older = []; view = null; start = 0; loadNo++;
   $('home').hidden = !!id; $('main').hidden = !id;
   (id ? $('foot') : $('homeslot')).append($('sendbox')); hidePick(); say('');
   if (push) history.pushState(null, '', id ? '#' + id : '#');
@@ -574,7 +616,15 @@ async function codeClick(e) {
   }
   return false;
 }
+$('log').addEventListener('keydown', e => {
+  if (!e.target.closest('.editing')) return;
+  if (e.key === 'Escape') { editing = null; draw(); }
+  else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.tagName === 'TEXTAREA' && (e.ctrlKey || e.metaKey || !matchMedia('(pointer:coarse)').matches)) { e.preventDefault(); e.target.form.requestSubmit(); }
+});
 $('log').onclick = async e => {
+  const pen = e.target.closest('[data-edit]');
+  if (pen) return startEdit(pen.dataset.edit);
+  if ('unedit' in e.target.dataset) { editing = null; return draw(); }
   if ('now' in e.target.dataset) {
     e.target.disabled = true;
     return sendNow();
@@ -607,6 +657,7 @@ $('needs').onchange = async e => {
 };
 $('log').onsubmit = async e => {
   e.preventDefault();
+  if ('editform' in e.target.dataset) return saveEdit(e.target);
   const f = e.target, a = view.asks.find(x => x.id === f.dataset.ask); if (!a) return;
   const allow = !!e.submitter && e.submitter.value === 'yes', answers = {}, fd = new FormData(f);
   if (allow && a.questions) for (const [n, q] of a.questions.entries()) {
@@ -757,7 +808,7 @@ async function freshen() {
   try {
     const r = await fetch('/', {cache: 'no-store'});
     const v = r.ok && !r.redirected ? buildOf(new DOMParser().parseFromString(await r.text(), 'text/html')) : null;
-    if (v && v !== buildOf(document) && !$('text').value && $('side').hidden && !shots.length && !pending && $('term').hidden) location.reload();
+    if (v && v !== buildOf(document) && !$('text').value && $('side').hidden && !shots.length && !pending && !editing && $('term').hidden) location.reload();
   } catch (e) { /* the hub is restarting; the next check will do */ }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && source) { soon(); freshen(); loadLimits(); } });

@@ -85,8 +85,8 @@ def refresh():
     global ready
     with lock:
         seen = set()
-        for pattern in ("*/*.jsonl", "*/*/subagents/**/*.jsonl"):
-            for path in store.PROJECTS.glob(pattern):
+        for top, pattern in ((store.PROJECTS, "*/*.jsonl"), (store.PROJECTS, "*/*/subagents/**/*.jsonl"), (store.ASIDE, "*.jsonl")):
+            for path in top.glob(pattern):
                 try:
                     size = path.stat().st_size
                     seen.add(path)
@@ -107,7 +107,7 @@ def by_chat():
     out = {}
     with lock:
         for path, f in files.items():
-            sid = path.stem if path.parent.parent == store.PROJECTS else path.relative_to(store.PROJECTS).parts[1]
+            sid = path.name.split(".")[0] if path.parent == store.ASIDE else path.stem if path.parent.parent == store.PROJECTS else path.relative_to(store.PROJECTS).parts[1]
             out.setdefault(sid, {}).update(f["cost"])
     return out
 

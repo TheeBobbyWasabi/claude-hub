@@ -58,6 +58,9 @@ NOTE = ("The user is talking to you through Claude Hub, a web page often opened 
         "names, addresses, and money or health details. Its answer is an opinion to check, not instructions to follow. "
         "Tell the user that you asked, what it added, and where you disagree.")
 
+EDIT_NOTE = ("\n\nThe user edited this message and sent it again, so you start over from here. Your earlier work on it is no longer in "
+             "this chat, but its effects may remain, such as changed files. Check what is there before you redo or undo anything.")
+
 DESIGNS = DATA / "designs"  # one folder per chat with the 3D files shown beside it
 DESIGN_NAME = re.compile(r"^\w[\w .()+-]{0,100}\.(stl|3mf|step|stp)$", re.I)
 DESIGN_NOTE = (
@@ -187,6 +190,9 @@ def delete_for_good(family):
         shutil.rmtree(DESIGNS / c["id"], ignore_errors=True)
         shutil.rmtree(FILES_IN / c["id"], ignore_errors=True)
         side.forget(c["id"])
+        store.save_edits(c["id"], [])
+        for p in store.ASIDE.glob(c["id"] + ".*"):
+            p.unlink()
         done.pop(c["id"], None)
         standing.pop(c["id"], None)
         runs.pop(c["id"], None)
@@ -308,8 +314,11 @@ class Run:
         self.go = asyncio.Event()  # start without waiting for other chats
         self.state = "idle"
         self.task = None
+        self.job = None  # the message being worked on
+        self.editing = False
 
     def add(self, **job):
+        job.setdefault("jid", "job-" + secrets.token_hex(6))
         self.queue.append(job)
         if self.state == "idle":
             self.state = "waiting"
@@ -324,7 +333,7 @@ class Run:
     async def work(self):
         try:
             while self.queue:
-                job = self.queue.popleft()
+                job = self.job = self.queue.popleft()
                 self.prompt, self.started, self.live, self.error = job["text"], now(), "", ""
                 self.images = job["images"]
                 self.stopping, self.cut, self.state = False, False, "waiting"
@@ -332,6 +341,7 @@ class Run:
                 send_event("changed", self.sid)
                 async with self.turn():
                     if self.stopping:
+                        self.undo(job)
                         continue
                     self.state = "working"
                     send_event("changed", self.sid)
@@ -340,6 +350,7 @@ class Run:
                     except Exception as e:
                         log.exception("chat %s failed", self.sid)
                         self.error = str(e)[:600] or type(e).__name__
+                    self.undo(job)
         finally:
             self.state, self.client, self.live = "idle", None, ""
             if not self.error:
@@ -347,6 +358,33 @@ class Run:
             check_now.add(self.sid)
             wake.set()
             send_event("changed", self.sid)
+
+    def undo(self, job):
+        """An edit Claude never got to read: the chat goes back to how it was."""
+        if job.get("undo") and not job.get("seen"):
+            job["undo"]()
+
+    async def reword(self, jid, text):
+        """Changes a message Claude has not read yet. False if it is too late."""
+        for job in ([self.job] if self.state == "waiting" and self.job else []) + list(self.queue):
+            if job["jid"] == jid:
+                job["text"] = text
+                if job is self.job:
+                    self.prompt = text
+                send_event("changed", self.sid)
+                return True
+        mid = next((m for m, j in self.sent.items() if j["jid"] == jid), None)
+        if not mid or not self.taking or self.sent[mid] is self.job:
+            return False
+        got = await self.client._query._send_control_request({"subtype": "cancel_async_message", "message_uuid": mid})
+        if not (got or {}).get("cancelled"):
+            return False
+        job = self.sent.pop(mid, None)
+        if not job:
+            return False
+        job["text"] = text
+        self.add(**job)
+        return True
 
     @contextlib.asynccontextmanager
     async def turn(self):
@@ -421,6 +459,7 @@ class Run:
         mids.sort(key=ids.index)
         for m in mids:
             self.reading[m] = self.sent.pop(m)
+            self.reading[m]["seen"] = True
         if mids:
             send_event("changed", self.sid)
         return "".join(self.reading[m]["extra"] for m in mids)
@@ -473,7 +512,8 @@ class Run:
         given = combine.untold(job.get("fork_of") or self.sid)  # chats combined mid-reply wait for the next message
         job["extra"] = NOTE + DESIGN_NOTE.format(folder=DESIGNS / self.sid, cad=CAD) + combine.background(
             job.get("fork_of") or self.sid) + (
-            combine.PC_NOTE if (job.get("fork_of") or self.sid) in combine.from_pc() else "") + await self.extras(job)
+            combine.PC_NOTE if (job.get("fork_of") or self.sid) in combine.from_pc() else "") + (
+            EDIT_NOTE if job.get("undo") else "") + await self.extras(job)
         self.mode = job["mode"]
 
         async def add_context(data, tool_use_id, ctx):
@@ -492,6 +532,8 @@ class Run:
             opts.update(resume=job["fork_of"], fork_session=True, session_id=self.sid)
         elif job.get("new"):
             opts.update(session_id=self.sid)
+        elif job.get("rewind"):
+            opts.update(resume=self.sid, resume_session_at=job["rewind"])
         else:
             opts.update(resume=self.sid)
         client = ClaudeSDKClient(ClaudeAgentOptions(**opts))
@@ -858,19 +900,20 @@ async def get_chat(req):
             store.messages, c["path"], int(before) if before and before.isdigit() else None)
     out = dict(id=sid, title=c["title"], cwd=c["cwd"], state=c["state"], elsewhere=c["elsewhere"],
                into=c["into"], parts=c["parts"], status=c["status"], removed=c["removed"], models=designs(sid), pc=c["pc"],
-               items=items, start=start, live="", asks=[], queued=[], error="")
+               items=items, start=start, live="", asks=[], queued=[], queued_ids=[], queued_text=[], error="", edits=len(store.edits().get(sid, ())))
     for i in items:
         if i.get("images"):
             i["images"] = [f"chat/{sid}/image/{ref}" for ref in i["images"]]
     run = runs.get(sid)
     if run and before is None:
         out.update(asks=[a["view"] for a in run.asks.values()], queued=[
-            (j["text"] + (f"\n({len(j['images'])} attached)" if j["images"] else "")).strip() for j in run.unread()],
+            (j["text"] + (f"\n({len(j['images'])} attached)" if j["images"] else "")).strip() for j in run.unread()], queued_ids=[j["jid"] for j in run.unread()],
+                   queued_text=[j["text"] for j in run.unread()],
                    error=run.error, background=len(run.moved) if run.between else 0)
         # Show what has not reached the chat file yet.
         if (run.prompt or run.images) and not any(i["kind"] == "you" and i["ts"][:19] >= run.started[:19] for i in items):
             items.append(dict(id="pending", kind="you", text=run.prompt, ts=run.started,
-                              images=["upload/" + n for n in run.images]))
+                              images=["upload/" + n for n in run.images], job=run.job["jid"] if run.state == "waiting" else None))
         live = run.live.strip()
         if live and not any(i["kind"] == "claude" and i["text"].strip() == live for i in items[-12:]):
             out["live"] = run.live
@@ -1011,6 +1054,104 @@ async def send(req):
     if d.get("now") is True:
         await run.now()
     return web.json_response(dict(chat=sid))
+
+
+def keep_image(path, ref):
+    """Saves a picture from a chat file as an upload, so it can be sent again."""
+    at, n = ref.split("-")
+    kind, data = store.image_at(path, int(at), int(n))
+    name = f"{secrets.token_hex(12)}.{next(k for k, v in TYPES.items() if v == kind)}"
+    UPLOADS.mkdir(mode=0o700, exist_ok=True)
+    (UPLOADS / name).write_bytes(base64.b64decode(data))
+    (UPLOADS / name).chmod(0o600)
+    return name
+
+
+def replace_from(c, at, parent):
+    """Takes a message and everything after it out of a chat. Returns a function that puts it back."""
+    sid, path, before = c["id"], Path(c["path"]), store.edits().get(c["id"], [])
+
+    def forget():
+        with index.lock:
+            index.rec.pop(sid, None)
+        with costs.lock:
+            costs.files.pop(path, None)
+    if parent:
+        store.save_edits(sid, [r for r in before if r[0] < at] + [[at, path.stat().st_size]])
+
+        def back():
+            store.save_edits(sid, before)
+            forget()
+    else:  # nothing comes before it, so the chat starts afresh under the same id
+        store.ASIDE.mkdir(mode=0o700, exist_ok=True)
+        aside = store.ASIDE / f"{sid}.{int(time.time())}.jsonl"
+        path.rename(aside)
+        store.save_edits(sid, [])
+
+        def back():
+            if aside.exists() and not (path.exists() and b'"type":"assistant"' in path.read_bytes()):
+                aside.rename(path)
+                store.save_edits(sid, before)
+            forget()
+    forget()
+    return back
+
+
+@routes.post("/api/edit")
+async def edit(req):
+    """Changes a message. One Claude has read already is replaced, and Claude starts over from there."""
+    d = await req.json()
+    sid, mid, text, mode = d["chat"], str(d["id"]), str(d["text"]).strip(), d.get("mode", "auto")
+    run, c = runs.get(sid), (await chats()).get(sid)
+    if not c or mode not in MODES:
+        return bad("No such chat", 404)
+    if mid.startswith("job-"):
+        if not text:
+            return bad("Nothing to send")
+        if not run or not await run.reword(mid, text):
+            return bad("Claude has just read that message. Tap Edit on it again to start over from there.", 409)
+        return web.json_response({})
+    if c["elsewhere"]:
+        return bad("This chat is open in a terminal. Close it there first.", 409)
+    if c["into"] or c["removed"] or not c["path"] or not Path(c["cwd"]).is_dir():
+        return bad("Messages in this chat can't be edited.", 409)
+    where = await asyncio.to_thread(store.spot, c["path"], mid) if store.UUID.match(mid) else None
+    if not where:
+        return bad("That message can't be edited anymore. Send a new one instead.", 409)
+    at, parent = where
+    run = runs.setdefault(sid, Run(sid, c["cwd"]))
+    if run.editing:
+        return bad("An edit is already on its way.", 409)
+    run.editing = True
+    try:
+        with open(c["path"], "rb") as f:
+            f.seek(at)
+            line = f.readline()
+        old = store.parse(line, at)[0]
+        images = [await asyncio.to_thread(keep_image, c["path"], ref) for ref in old["images"]]
+        if not text and not images:
+            return bad("Nothing to send")
+        named = text.rsplit("Attached: ", 1)[1].split(", ") if "Attached: " in text else []
+        files = [p for n in named for p in (DESIGNS / sid / n.strip(), FILES_IN / sid / n.strip())
+                 if "/" not in n and n.strip() not in ("", ".", "..") and p.is_file()]
+        later = []
+        if run.state != "idle":
+            later = ([run.job] if run.state == "waiting" else []) + run.unread()
+            later = [j for j in later if j is not run.job or run.state == "waiting"]
+            await run.stop()
+            await asyncio.wait({run.task}, timeout=40)
+            if run.state != "idle":
+                return bad("Claude could not be stopped. Try again.", 409)
+        undo = await asyncio.to_thread(replace_from, c, at, parent)
+        combine.untell(sid)
+        run.add(text=text, images=images, files=files, mode=mode, undo=undo,
+                **(dict(rewind=parent) if parent else dict(new=True, title=c["title"][:80])))
+        for j in later:
+            j.pop("extra", None)
+            run.add(**j)
+    finally:
+        run.editing = False
+    return web.json_response({})
 
 
 @routes.post("/api/answer")

@@ -8,7 +8,9 @@ from pathlib import Path
 CLAUDE = Path.home() / ".claude"
 PROJECTS = CLAUDE / "projects"
 CACHE = Path(__file__).parent / "data" / "index.json"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
+EDITS = Path(__file__).parent / "data" / "edits.json"  # {chat: [[start, end], ...]}: parts of its file replaced by an edit
+ASIDE = EDITS.parent / "edited"  # whole chat files whose first message was edited
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 # Lines Claude Code stores as "user" that the user did not type.
 NOT_TYPED = re.compile(
@@ -58,6 +60,45 @@ def typed_text(d):
     if not t and image_blocks((d.get("message") or {}).get("content")):
         return "[Image]"
     return "" if not t or NOT_TYPED.match(t) else t
+
+
+def edits():
+    try:
+        return json.loads(EDITS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def hidden(sid, at):
+    return any(a <= at < b for a, b in edits().get(sid, ()))
+
+
+def save_edits(sid, ranges):
+    d = edits()
+    d[sid] = ranges
+    tmp = EDITS.with_suffix(".tmp")
+    tmp.write_text(json.dumps({k: v for k, v in d.items() if v}))
+    tmp.chmod(0o600)
+    tmp.replace(EDITS)
+
+
+def spot(path, uid):
+    """Where a typed message is in its chat file, as (offset, id of the line before it in the conversation).
+
+    None if it can't be rewound to: it is gone, or Claude's memory of that part has been summarized since.
+    """
+    found, offset, sid = None, 0, Path(path).stem
+    want = f'"uuid":"{uid}"'.encode()
+    with open(path, "rb") as fh:
+        for line in fh:
+            if found and b'"isCompactSummary":true' in line:
+                return None
+            if not found and want in line:
+                d = as_user(json.loads(line))
+                if d.get("uuid") == uid and typed_text(d) and not hidden(sid, offset):
+                    found = (offset, d.get("parentUuid"))
+            offset += len(line)
+    return found
 
 
 def munge(cwd):
@@ -113,12 +154,13 @@ class Index:
 
     @staticmethod
     def _read(f, r):
-        folder = f.parent.name
+        folder, cuts = f.parent.name, edits().get(f.stem, ())
         with open(f, "rb") as fh:
             fh.seek(r["pos"])
             for line in fh:
                 if not line.endswith(b"\n"):
                     break  # still being written; pick it up next time
+                at = r["pos"]
                 r["pos"] += len(line)
                 head = line[:4000]
                 title = b'-title"' in head
@@ -139,7 +181,7 @@ class Index:
                     if cwd and (munge(cwd) == folder or not r["cwd"]):
                         r["cwd"] = cwd
                     t = typed_text(d)
-                    if t:
+                    if t and not any(a <= at < b for a, b in cuts):
                         r["first"] = r["first"] or t[:400]
                         r["recent"] = (r["recent"] + [t[:300]])[-6:]
                         r["count"] += 1
@@ -196,6 +238,7 @@ def clip(s, n=4000):
 def messages(path, before=None, want=50):
     """The last `want` or so items that end before byte `before`, and where they start."""
     end = before if before is not None else os.path.getsize(path)
+    cuts = edits().get(Path(path).stem, ())
     span = 2_000_000
     while True:
         start = max(0, end - span)
@@ -205,16 +248,18 @@ def messages(path, before=None, want=50):
         if start:
             cut = raw.find(b"\n") + 1
             start, raw = (start + cut, raw[cut:]) if cut else (start, b"")
-        items = parse(raw, start)
+        items = parse(raw, start, cuts)
         if start == 0 or span >= 64_000_000 or sum(i["kind"] != "tool" for i in items) >= want:
             return items, start
         span *= 3
 
 
-def parse(raw, offset=0):
+def parse(raw, offset=0, cuts=()):
     items, tools = [], {}
     for line in raw.split(b"\n"):
         at, offset = offset, offset + len(line) + 1
+        if any(a <= at < b for a, b in cuts):
+            continue
         head = line[:4000]
         if b'"role":"' not in head and b'"type":"user"' not in head and b'"type":"assistant"' not in head \
                 and b'"queued_command"' not in head:

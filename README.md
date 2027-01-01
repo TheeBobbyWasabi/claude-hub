@@ -105,3 +105,9 @@ On a chat waiting for other chats, Send now starts it without waiting.
 Claude can ask Google's Gemini for a second opinion with `tools/ask_gemini.py`, when told to or when it is stuck (`NOTE` in `hub.py` says when and how).
 The key goes in `data/gemini-key` (only readable by you). `gemini-3.8-flash` is the default and has a free tier; when it is overloaded, older free ones answer; `--best` tries `gemini-4-carbon`, which needs billing.
 On the free tier Google may use what is sent to improve its products. The script refuses text that looks like a password or key, and files that usually hold them.
+
+## Editing messages
+The pencil beside a message opens it for editing (`/api/edit`). One Claude hasn't read yet is just reworded (`Run.reword`). For any other, the running reply is stopped and
+Claude Code resumes the chat from just before it (`resume_session_at`), so Claude forgets everything after. The replaced lines stay in the chat file; `data/edits.json` lists
+them and `store.parse` leaves them out. Editing the very first message moves the old file to `data/edited/` and starts the chat afresh under the same id.
+If Claude never gets to read the edit (Stop, a failed start), `Run.undo` brings the old version back. Messages from before a long chat was summarized can't be edited.

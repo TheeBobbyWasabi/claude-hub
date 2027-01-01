@@ -79,10 +79,18 @@ def told(ids):
         save(d)
 
 
+def untell(sid):
+    """After an edit Claude may no longer have the background it was given, so it gets it again."""
+    d = load()
+    mine = [v for v in d.values() if v["into"] == sid and v.pop("told", None)]
+    if mine:
+        save(d)
+
+
 def write_copy(r):
     with open(r["path"], "rb") as f:
         parts = [f"[{i['ts'][:16]}] {'USER' if i['kind'] == 'you' else 'CLAUDE'}: {i['text']}"
-                 for i in store.parse(f.read()) if i["kind"] in ("you", "claude")]
+                 for i in store.parse(f.read(), 0, store.edits().get(r["id"], ())) if i["kind"] in ("you", "claude")]
     text = "\n\n".join(parts)
     COPIES.mkdir(mode=0o700, exist_ok=True)
     p = COPIES / (r["id"] + ".md")

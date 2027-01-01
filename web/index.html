@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="build" content="32a49e2a4b56">
+<meta name="build" content="7671c717547d">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Claude Hub</title>
 <link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-full.png"><meta name="theme-color" content="#f7ebd7">
@@ -92,6 +92,8 @@ body.term #app{height:52dvh}
 @media(pointer:fine){#tkeys,#tform{display:none}}
 #log,#sendbox{max-width:800px;margin-inline:auto}
 #log{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}#log>*{grid-template-columns:minmax(0,1fr)}
+.row{display:flex;justify-content:flex-end;align-items:flex-end;gap:2px}.row .you{min-width:0}.row .pen{flex:none;width:36px;height:36px;min-height:0;padding:9px;border:0;background:none;color:var(--dim);opacity:.75}.row .pen:hover{opacity:1;color:var(--accent)}.pen svg{display:block;width:18px;height:18px}
+.editing{background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:10px 12px}.editing textarea{display:block;width:100%;border:0;outline:0;background:none;resize:none;padding:2px 4px;max-height:50vh}.editing p{margin:8px 4px 0;font-size:13px;color:var(--dim)}.editing .btns{justify-content:flex-end;margin-top:10px}
 .you{justify-self:end;max-width:88%;background:var(--you);border-radius:12px;padding:9px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .queued{opacity:.65}.hold{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:6px;font-size:13px;color:var(--dim)}.hold button,.note button[data-now]{min-height:36px;padding:4px 14px;font-size:14px;color:var(--ink)}.note button[data-now]{margin-top:6px}
 .note{text-align:center;color:var(--dim);font-size:14px}
