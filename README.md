@@ -103,5 +103,5 @@ On a chat waiting for other chats, Send now starts it without waiting.
 
 ## Asking Gemini
 Claude can ask Google's Gemini for a second opinion with `tools/ask_gemini.py`, when told to or when it is stuck (`NOTE` in `hub.py` says when and how).
-The key goes in `data/gemini-key` (only readable by you). `gemini-3.8-flash` is the default and has a free tier; `--best` tries `gemini-4-carbon`, which needs billing.
+The key goes in `data/gemini-key` (only readable by you). `gemini-3.8-flash` is the default and has a free tier; when it is overloaded, older free ones answer; `--best` tries `gemini-4-carbon`, which needs billing.
 On the free tier Google may use what is sent to improve its products. The script refuses text that looks like a password or key, and files that usually hold them.
