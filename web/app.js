@@ -76,8 +76,30 @@ function md(src) {
 
 // ---- chat list
 let binView = false, picking = false;
+// Tabs over the chat list. A chat can be in two: one you used an hour ago that now waits on you is in both.
+const RECENT = 6 * 36e5;  // "Working on": used in the last 6 hours
+const TABS = {
+  now: c => c.state !== 'idle' || c.needs_you || c.elsewhere || Date.now() - new Date(c.updated) < RECENT,
+  wait: c => c.needs_you || (c.state === 'idle' && !!c.status && c.status.state !== 'done'),
+  done: c => !c.needs_you && c.state === 'idle' && !!c.status && c.status.state === 'done',
+  all: () => true};
+const NONE = {now: 'Nothing from the last 6 hours. Older chats are under All.', wait: 'Nothing is waiting on you.', done: 'No finished chats yet.'};
+let tab = TABS[localStorage.tab] ? localStorage.tab : 'now';
+const searching = () => !!$('find').value.trim();
+// Searching looks through every tab.
+const inTab = c => binView || searching() || TABS[tab](c);
+function drawTabs() {
+  $('tabs').hidden = binView;
+  const mine = chats.filter(c => !c.into && !c.removed);
+  for (const b of $('tabs').children) {
+    const t = b.dataset.tab, h = `${b._name = b._name || b.textContent}<small>${mine.filter(TABS[t]).length}</small>`;
+    if (b._h !== h) b.innerHTML = b._h = h;
+    b.setAttribute('aria-pressed', t === (searching() ? 'all' : tab));
+  }
+}
 const picked = new Set();
 function drawBar() {
+  drawTabs();
   const gone = chats.filter(c => c.removed && !c.into).length;
   $('heading').textContent = binView ? 'Removed chats' : 'Your chats';
   $('selbtn').textContent = picking ? 'Cancel' : 'Select';
@@ -114,7 +136,7 @@ function drawList() {
   const rank = c => c.needs_you ? 0 : c.state !== 'idle' ? 1 : 2;
   let h = '';
   for (const c of [...chats].sort((a, b) => rank(a) - rank(b))) {
-    if (c.into || !!c.removed !== binView) continue;
+    if (c.into || !!c.removed !== binView || !inTab(c)) continue;
     const inside = chats.filter(x => x.into === c.id);
     const hay = [c, ...inside].flatMap(x => [x.title, x.first, x.cwd, ...x.recent, ...(x.status ? x.status.items.map(i => i.text) : [])]).join(' ').toLowerCase();
     if (!words.every(w => hay.includes(w))) continue;
@@ -125,7 +147,7 @@ function drawList() {
       c.state === 'waiting' ? '<small class="now">Waiting to start</small>' : `<small>${esc(ago(c.updated))}${c.elsewhere ? ', open in a terminal' : ''}${inside.length ? `, ${inside.length + 1} chats in one` : ''}${c.pc ? ', from your PC' : ''}${c.designs ? ', 3D design' : ''}</small>`;
     h += `<button class="tile${c.needs_you ? ' asks' : c.state !== 'idle' ? ' busy' : face ? ' ' + face : ''}" data-id="${esc(c.id)}"${picking ? ` aria-pressed="${picked.has(c.id)}"` : ''}><b>${esc(c.title)}</b>${pill}${words2}${st}${c.cost ? `<small class="cost">Tokens: about ${money(c.cost)}</small>` : ''}</button>`;
   }
-  if ($('list')._h !== h) $('list').innerHTML = $('list')._h = h || `<p>${binView && !words.length ? 'Nothing here.' : 'No chats match.'}</p>`;
+  if ($('list')._h !== h) $('list').innerHTML = $('list')._h = h || `<p>${words.length ? 'No chats match.' : binView ? 'Nothing here.' : NONE[tab] || 'No chats yet.'}</p>`;
   drawBar();
 }
 // What the chat's tokens would cost at Anthropic's list prices (costs.py).
@@ -282,7 +304,7 @@ function draw() {
   $('rename').hidden = !cur; $('stop').hidden = !(cur && view && view.state !== 'idle');
   $('fresh').hidden = !!cur;
   $('sidebtn').hidden = !view || !!view.into || !!view.removed; fitSide();
-  $('text').placeholder = cur ? 'Reply in this chat' : 'Type anything. It goes to the chat it belongs to, or starts a new one.';
+  $('text').placeholder = cur ? 'Reply in this chat' : 'Ask Claude';
 }
 async function load(first) {
   if (!cur) return;
@@ -538,10 +560,14 @@ $('list').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) retu
   drawList();
   $('list').querySelector(`[data-id="${id}"]`).focus();
 };
+$('tabs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tab = localStorage.tab = b.dataset.tab; $('find').value = ''; picked.clear(); drawList();
+};
 $('selbtn').onclick = () => { picking = !picking; picked.clear(); drawList(); };
 $('selold').onclick = () => {
   const old = Date.now() - 14 * 864e5;
-  for (const c of chats) if (!c.into && !c.removed && !c.elsewhere && c.state === 'idle' && new Date(c.updated) < old) picked.add(c.id);
+  for (const c of chats) if (inTab(c) && !c.into && !c.removed && !c.elsewhere && c.state === 'idle' && new Date(c.updated) < old) picked.add(c.id);
   drawList();
 };
 $('act1').onclick = () => tidy(binView ? 'restore' : 'remove', [...picked]);

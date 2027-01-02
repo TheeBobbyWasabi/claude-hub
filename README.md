@@ -111,3 +111,7 @@ The pencil beside a message opens it for editing (`/api/edit`). One Claude hasn'
 Claude Code resumes the chat from just before it (`resume_session_at`), so Claude forgets everything after. The replaced lines stay in the chat file; `data/edits.json` lists
 them and `store.parse` leaves them out. Editing the very first message moves the old file to `data/edited/` and starts the chat afresh under the same id.
 If Claude never gets to read the edit (Stop, a failed start), `Run.undo` brings the old version back. Messages from before a long chat was summarized can't be edited.
+
+## Tabs on the home page
+Working on (a reply under way, open in a terminal, or used in the last 6 hours: `RECENT` in `web/app.js`), Waiting on you, Complete and All. A chat can be in more than one.
+Searching looks through all of them. The page remembers the last tab on each device.
