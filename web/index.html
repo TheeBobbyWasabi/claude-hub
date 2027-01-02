@@ -2,16 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="build" content="14143e7a4803">
+<meta name="build" content="df320eaca307">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Claude Hub</title>
-<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-full.png"><meta name="theme-color" content="#f7ebd7">
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-full.png"><meta name="theme-color" content="#f7ebd7"><script src="/theme.js"></script>
 <!-- crossorigin: without the sign-in cookie, Cloudflare Access answers with its login page and the app can't be installed. -->
 <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <link rel="stylesheet" href="/xterm/xterm.css">
 <style>
 /* Change these to restyle the whole page. */
 :root{--bg:#f7ebd7;--card:#fffaf2;--ink:#2b2521;--dim:#6a6058;--line:#e8d8bc;--accent:#985822;--on-accent:#ffffff;--you:#f0dfc4;--warn:#a03f22;--warn-bg:#fbe6dc;--code:#f2e4cc;--hero:#f7ebd7;--on-hero:#2b2521;--tile:#fffaf2;--tile-ink:#2b2521;--tile-dim:#6a6058;--tile-now:#985822;--done:#4c6124;--done-bg:#e4ebd0;--wait:#85500c;--wait-bg:#fcebc8;color-scheme:light}
+/* Dark mode: charcoal with very little brown in it, caramel only as the accent. */
+:root[data-theme=dark]{--bg:#1c1a18;--card:#282522;--ink:#f0eae2;--dim:#b3aaa0;--line:#403b36;--accent:#d9a066;--on-accent:#1e1813;--you:#37322d;--warn:#f2967a;--warn-bg:#42291f;--code:#312d29;--hero:#1c1a18;--on-hero:#f0eae2;--tile:#282522;--tile-ink:#f0eae2;--tile-dim:#b3aaa0;--tile-now:#d9a066;--done:#b7ce8a;--done-bg:#323a25;--wait:#efc078;--wait-bg:#46371d;color-scheme:dark}
 *{box-sizing:border-box;scrollbar-color:var(--line) var(--bg)}
 ::placeholder{color:var(--dim);opacity:1}
 [hidden]{display:none!important}
@@ -28,6 +30,7 @@ button:disabled{opacity:.5;cursor:default}
 #start{background:none;color:var(--on-hero);padding:4px 0}
 #start #sendbox{max-width:none}
 #start h1{font-size:22px;margin:0;font-weight:600;flex:1;min-width:0}#hello{display:flex;gap:10px;align-items:center;margin-bottom:12px}#quickbtn{white-space:nowrap}
+#theme{flex:none;width:42px;height:42px;padding:10px}#theme svg{display:block;width:20px;height:20px}:root:not([data-theme=dark]) #theme .sun,:root[data-theme=dark] #theme .moon{display:none}
 #start #compose,#start #pick{color:var(--ink)}#start #msg{color:inherit}
 #start :focus-visible{outline-color:var(--ink)}#start #text:focus-visible{outline:0}
 #start #compose:focus-within{box-shadow:0 0 0 3px var(--you)}
@@ -35,6 +38,7 @@ button:disabled{opacity:.5;cursor:default}
 #limits .bar{height:8px;margin-top:5px;border-radius:4px;background:var(--you);overflow:hidden}#limits .bar i{display:block;height:100%;background:var(--accent);border-radius:4px}#limits .high b{color:var(--warn)}#limits .high i{background:var(--warn)}#limits>.sums{flex:1 0 100%}#limits .sums p{flex-wrap:wrap}#limits>small{flex:1 0 100%;font-size:13px;color:var(--dim)}
 #getapp{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:16px;font-size:14px}#getapp span{flex:1 1 260px}
 #findrow{display:flex;gap:12px;align-items:center;margin-block:22px 12px}
+:root[data-theme=dark] #needs{background:var(--bg);border-color:var(--line)}
 #tabs{display:flex;border-bottom:1px solid var(--line);margin-bottom:14px}#tabs button{flex:0 1 auto;min-height:44px;padding:6px 16px;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--dim);margin-bottom:-1px;white-space:nowrap}#tabs button:hover{color:var(--ink)}
 #tabs button[aria-pressed=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}#tabs small{margin-left:6px;font-size:13px;font-weight:400;color:var(--dim)}
 #findrow h2{white-space:nowrap;font-size:18px;margin:0;flex:1}
@@ -160,7 +164,7 @@ details details{margin-left:16px}details.err>summary{color:var(--warn)}
 <form id="login" hidden><strong>Claude Hub</strong><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required><button class="main">Sign in</button><div id="pwmsg" role="alert"></div></form>
 <div id="app" hidden>
  <div id="home">
-  <section id="start"><div id="hello"><h1>What do you want to work on?</h1><button id="quickbtn" aria-expanded="false">Quick chat</button></div><div id="homeslot"></div></section>
+  <section id="start"><div id="hello"><h1>What do you want to work on?</h1><button id="theme" role="switch" aria-checked="false" aria-label="Dark mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.400 1.400M17.600 17.600L19 19M19 5l-1.400 1.400M6.400 17.600L5 19"/></g></svg></button><button id="quickbtn" aria-expanded="false">Quick chat</button></div><div id="homeslot"></div></section>
   <section id="limits" aria-label="Plan usage" hidden></section>
   <div id="getapp" hidden><span>Install Claude Hub as an app on this device.</span><button id="install" class="main">Install app</button><button id="noapp">Not now</button></div>
   <div id="findrow"><h2 id="heading">Your chats</h2><button id="termbtn">Terminal</button><button id="selbtn">Select</button><input id="find" type="search" placeholder="Search chats" aria-label="Search chats"></div>

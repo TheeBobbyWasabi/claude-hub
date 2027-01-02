@@ -14,7 +14,9 @@ export function create(box, onError) {
   gl.domElement.setAttribute('role', 'img');
   gl.domElement.setAttribute('aria-label', '3D view of the design');
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .1, 1e4);
-  scene.background = new THREE.Color('#fffdf9');
+  const dark = () => document.documentElement.dataset.theme === 'dark';
+  const backdrop = () => { scene.background = new THREE.Color(dark() ? '#262320' : '#fffdf9'); };
+  backdrop();
   cam.up.set(0, 0, 1);
   const lamp = new THREE.DirectionalLight('#ffffff', 2.2);
   scene.add(new THREE.HemisphereLight('#ffffff', '#b59b80', 1.7), cam); cam.add(lamp); lamp.position.set(-.5, .8, 1);
@@ -49,11 +51,12 @@ export function create(box, onError) {
     const b = bounds(); if (b.isEmpty()) return;
     const s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()), most = Math.max(s.x, s.y);
     const step = most > 1500 ? 100 : 10, n = Math.ceil(most * 1.5 / step / 2) * 2 + 2;
-    grid = new THREE.GridHelper(n * step, n, '#c9bca8', '#e5dccc');
+    grid = new THREE.GridHelper(n * step, n, ...(dark() ? ['#5d554c', '#3a3530'] : ['#c9bca8', '#e5dccc']));
     grid.rotation.x = Math.PI / 2;
     grid.position.set(Math.round(c.x / step) * step, Math.round(c.y / step) * step, b.min.z - .02);
     scene.add(grid);
   }
+  addEventListener('theme', () => { backdrop(); floor(); draw(); });
   function drop(o) {
     scene.remove(o);
     o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) [].concat(x.material).forEach(m => m.dispose()); });
