@@ -115,3 +115,6 @@ If Claude never gets to read the edit (Stop, a failed start), `Run.undo` brings 
 ## Tabs on the home page
 Working on (a reply under way, open in a terminal, or used in the last 6 hours: `RECENT` in `web/app.js`), Waiting on you, Complete and All. A chat can be in more than one.
 Searching looks through all of them. The page remembers the last tab on each device.
+
+## Dark mode
+The moon/sun button on the home page switches it; each device remembers its own choice (`web/theme.js`). Colors: the two `:root` lines at the top of `web/index.html`.

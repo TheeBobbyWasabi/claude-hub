@@ -838,7 +838,7 @@ async def guard(req, handler):
 
 
 FILES = {"/": "index.html", "/app.js": "app.js", "/manifest.json": "manifest.json", "/icon.svg": "icon.svg",
-         "/view3d.js": "view3d.js", "/term.js": "term.js",
+         "/view3d.js": "view3d.js", "/term.js": "term.js", "/theme.js": "theme.js",
          **{f"/{n}": n for n in ("icon-192.png", "icon-512.png", "icon-full.png")}}
 LIBRARY = re.compile(r"^[\w.]+\.(js|css)$")
 
